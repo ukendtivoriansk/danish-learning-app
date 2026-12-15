@@ -79,6 +79,8 @@ const today=()=>{const d=new Date();return`${d.getFullYear()}-${d.getMonth()+1}-
 let st={day:today(),done:{},saved:[0,3,5]};
 try{const s=JSON.parse(localStorage.getItem('dc1app')||'null');if(s)st=Object.assign(st,s)}catch(e){}
 if(st.day!==today()){st.day=today();st.done={}}   // new day: start again at 45 minutes
+// "Mine ord": saved words are kept as {w: word, cls: word class, en: English}
+if(!st.mine)st.mine=(st.saved||[]).map(j=>V[j]&&{w:V[j][0],cls:V[j][1],en:V[j][2]}).filter(Boolean);
 const save=()=>{try{localStorage.setItem('dc1app',JSON.stringify(st))}catch(e){}};
 const mins=()=>S.reduce((a,s)=>a+(st.done[s.id]?s.m:0),0);   // minutes done today
 const nextS=()=>S.find(s=>!s.soon&&!st.done[s.id]);          // next skill to do
@@ -113,24 +115,40 @@ const V_={
 // Home ("I dag" = today)
 home(){
  const m=mins(),n=nextS();
- return`<div class="top"><span>Dansk C1</span><span class="pill">Trin 3 · Step 3</span></div>
+ return`<div class="top"><span>Dansk C1</span><span class="pill">Trin 4 · Step 4</span></div>
  <section class="big" aria-live="polite"><b>${45-m}</b><p>${m===0?'minutter i dag<span>minutes to go today</span>':n?'minutter tilbage<span>minutes left today</span>':'minutter tilbage<span>All done today 🎉</span>'}</p></section>
  <div class="bar" aria-hidden="true">${S.map(s=>`<i style="width:${st.done[s.id]?s.m/45*100:0}%"></i>`).join('')}</div>
  ${n?ctaBtn(`${m?'Fortsæt':'Start'} ${n.da}`,`${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Godt gået!','All done today · see your progress','go:stats')}
  <section class="grid" aria-label="Dagens plan · Today's plan">${S.map(s=>`<button class="tile ${s.c} ${st.done[s.id]?'done':''}" data-a="go:${s.id}">
   <span class="min">${st.done[s.id]?'✓ ':''}${s.m} min</span><span class="ic">${svg(s.i)}</span>
   <span>${s.soon?'<span class="tag">Trin 3 · Step 3</span>':n&&n.id===s.id?'<span class="tag">Næste · Next</span>':''}<h2>${s.da}</h2><span class="en">${s.en}</span></span></button>`).join('')}</section>
- <p class="note">Writing uses the AI. The other lessons are samples for now.</p>`},
+ <p class="note">Writing and vocabulary use the AI. The other lessons are samples for now.</p>`},
 
-// Vocabulary: flashcards. "Again" puts the card at the back, "Know it" removes it.
+// Vocabulary: today's flashcards from your Google Sheet (step 4).
+// "Again" puts the card at the back, "Know it" removes it. Each answer is saved in the Sheet
+// (spaced repetition: known cards come back later, hard cards come back tomorrow).
 ord(){
- const s=S[0];if(!ui.q)ui={q:V.map((_,j)=>j),k:0,f:0,n:V.length};
- if(!ui.q.length)return finish(s);
- const c=V[ui.q[0]],sv=st.saved.includes(ui.q[0]);
+ const s=S[0];
+ if(!ui.q){
+  if(cfg.url&&!ui.sample){
+   if(ui.err)return`${head(s)}<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(ui.err)}</div>
+    ${ctaBtn('Prøv igen','Try again','deckretry')}<button class="ghost" data-a="decksample">Brug eksempelord · Use sample words</button>`;
+   if(!ui.loading){ui.loading=1;callAI('deck').then(r=>{ui.loading=0;
+    if(r.ok){ui.cards=r.cards;ui.note=r.note;ui.q=r.cards.map((_,j)=>j);ui.k=0;ui.f=0;ui.n=r.cards.length}else ui.err=r.message;
+    if(location.hash==='#ord')render()})}
+   return`${head(s)}<div class="panel" style="text-align:center;display:grid;gap:12px;justify-items:center;padding:32px 20px"><span class="check" style="width:96px;height:96px;border-radius:32px">${svg('book',40)}</span><h2 style="font-size:24px">Henter dagens ord…</h2><p class="en" style="color:inherit">Getting today's cards. The first time each day, the AI writes your new words: this takes 10–30 seconds.</p></div>`;
+  }
+  ui.cards=V.map(v=>({w:v[0],cls:v[1],en:v[2],exda:v[3],exen:v[4],topic:'sample'}));ui.q=ui.cards.map((_,j)=>j);ui.k=0;ui.f=0;ui.n=ui.cards.length;
+ }
+ if(!ui.n)return`${head(s)}<div class="panel" style="text-align:center"><h2 style="font-size:24px">Ingen kort i dag</h2><p class="en" style="color:inherit;margin-top:8px">No cards to review today. ${esc(ui.note||'')}</p></div>${ctaBtn('Tilbage til i dag','Back to today','home')}`;
+ if(!ui.q.length)return finish(s,`${ui.n} kort`);
+ const c=ui.cards[ui.q[0]],sv=st.mine.some(m=>m.w===c.w);
+ const tag={business:'💼 Erhverv · Business',daily:'🏠 Hverdag · Daily',writing:'✍️ Fra din tekst · From your text'}[c.topic]||'';
  return`${head(s,`${ui.k} af ${ui.n} lært`)}${dots(ui.n,ui.k)}
+ ${ui.note?`<p class="note">${esc(ui.note)}</p>`:''}
  <button class="card ${ui.f?'flip':''}" data-a="flip" aria-label="Vend kortet · Flip card"><div class="inner">
-  <div class="face front"><span class="cls">${c[1]}</span><span class="w" lang="da">${c[0]}</span><span class="hint">Tryk for at vende · Tap to flip</span></div>
-  <div class="face back2"><span class="cls">English</span><span><span class="w" style="font-size:clamp(26px,8vw,34px)">${c[2]}</span></span><span class="ex"><b lang="da">${c[3]}</b><br>${c[4]}</span></div>
+  <div class="face front"><span class="cls">${tag?esc(tag)+' · ':''}${esc(c.cls)}</span><span class="w" lang="da">${esc(c.w)}</span><span class="hint">Tryk for at vende · Tap to flip</span></div>
+  <div class="face back2"><span class="cls">English</span><span><span class="w" style="font-size:clamp(26px,8vw,34px)">${esc(c.en)}</span></span><span class="ex"><b lang="da">${esc(c.exda)}</b>${c.exen?'<br>'+esc(c.exen):''}</span></div>
  </div></button>
  <div style="display:flex;gap:10px;align-items:center"><button class="save" data-a="save" aria-pressed="${sv}" aria-label="Gem ord · Save word">${svg('heart')}</button><span class="en" style="color:inherit">${sv?'Gemt i Mine ord · Saved':'Gem ordet · Save to My words'}</span></div>
  <div class="row2"><button class="again" data-a="again">Igen · Again</button><button class="know" data-a="know">Kan det · Know it</button></div>`},
@@ -210,19 +228,19 @@ setup(){
 // My words: the words you saved with the heart, with a search box
 words(){
  const q=(ui.s||'').toLowerCase();
- const L=st.saved.map(j=>V[j]).filter(v=>!q||(v[0]+v[2]).toLowerCase().includes(q));
- return`<div class="top"><span>Mine ord</span><span class="pill">${st.saved.length} gemt · saved</span></div>
+ const L=st.mine.filter(v=>!q||(v.w+v.en).toLowerCase().includes(q));
+ return`<div class="top"><span>Mine ord</span><span class="pill">${st.mine.length} gemt · saved</span></div>
  <h1 style="font-size:40px;line-height:1.05">Ord du vil huske<span class="en" style="display:block;font:400 15px Inter,sans-serif;color:inherit;opacity:.85;margin-top:6px">Words you want to remember. Tap the heart on a flashcard to add one.</span></h1>
  <input class="search" id="srch" type="search" placeholder="Søg · Search" value="${ui.s||''}" aria-label="Søg i mine ord · Search my words">
- <ul class="wl">${L.length?L.map(v=>`<li><span><b lang="da">${v[0]}</b><span>${v[2]}</span></span><em>${v[1].split(' ·')[0]}</em></li>`).join(''):'<li><span>Ingen ord endnu · No words yet</span></li>'}</ul>`},
+ <ul class="wl">${L.length?L.map(v=>`<li><span><b lang="da">${esc(v.w)}</b><span>${esc(v.en)}</span></span><em>${esc(String(v.cls).split(' ·')[0])}</em></li>`).join(''):'<li><span>Ingen ord endnu · No words yet</span></li>'}</ul>`},
 
 // Progress: streak, minutes, week chart, minutes per skill (sample history for now)
 stats(){
  const m=mins(),d=new Date().getDay(),wd=['M','T','O','T','F','L','S'],ix=(d+6)%7;
  const sample=[45,30,45,0,45,40,30];const wk=sample.map((v,j)=>j===ix?m:j>ix?0:v);
  const tot={ord:120,lyt:110,gram:100,tale:150};
- return`<div class="top"><span>Fremskridt</span><span class="pill">Trin 3 · Step 3</span></div>
- <div class="kpis"><div class="kpi c4"><b>4</b><span>dage i træk · day streak</span></div><div class="kpi c1"><b>${m}</b><span>min i dag · today</span></div><div class="kpi c3"><b>${st.saved.length}</b><span>gemte ord · saved words</span></div><div class="kpi c2"><b>6t 20m</b><span>denne måned · this month</span></div></div>
+ return`<div class="top"><span>Fremskridt</span><span class="pill">Trin 4 · Step 4</span></div>
+ <div class="kpis"><div class="kpi c4"><b>4</b><span>dage i træk · day streak</span></div><div class="kpi c1"><b>${m}</b><span>min i dag · today</span></div><div class="kpi c3"><b>${st.mine.length}</b><span>gemte ord · saved words</span></div><div class="kpi c2"><b>6t 20m</b><span>denne måned · this month</span></div></div>
  <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Denne uge · This week</h2><div class="week">${wk.map((v,j)=>`<div class="${j===ix?'today':''}"><span>${v||''}</span><i style="height:${v/45*100}%"></i><span>${wd[j]}</span></div>`).join('')}</div></div>
  <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Minutter pr. færdighed · By skill</h2><div class="skills">${S.filter(s=>!s.soon).map(s=>`<div><span>${s.da}</span><s><i style="width:${tot[s.id]/150*100}%"></i></s><em>${tot[s.id]}</em></div>`).join('')}</div></div>
  <button class="cta" data-a="go:setup"><span>AI-forbindelse<small>${cfg.url?'AI connection · connected':'AI connection · not set up yet'}</small></span><i>${svg('play',18)}</i></button>
@@ -263,9 +281,11 @@ app.addEventListener('click',e=>{
  if(a==='home')return go('home');
  if(a==='go')return go(x);
  if(a==='flip'){ui.f=!ui.f;b.classList.toggle('flip',!!ui.f);return}
- if(a==='save'){const j=ui.q[0];st.saved=st.saved.includes(j)?st.saved.filter(v=>v!==j):[...st.saved,j];save();return render()}
- if(a==='know'){ui.q.shift();ui.k++;ui.f=0;return render()}
- if(a==='again'){ui.q.push(ui.q.shift());ui.f=0;return render()}
+ if(a==='save'){const c=ui.cards[ui.q[0]];st.mine=st.mine.some(m=>m.w===c.w)?st.mine.filter(m=>m.w!==c.w):[...st.mine,{w:c.w,cls:c.cls,en:c.en}];save();return render()}
+ if(a==='know'){const c=ui.cards[ui.q[0]];if(c.id&&!c.failed)callAI('review',{id:c.id,known:true});ui.q.shift();ui.k++;ui.f=0;return render()}
+ if(a==='again'){const c=ui.cards[ui.q[0]];if(c.id&&!c.failed){c.failed=1;callAI('review',{id:c.id,known:false})}ui.q.push(ui.q.shift());ui.f=0;return render()}
+ if(a==='deckretry'){ui={};return render()}
+ if(a==='decksample'){ui={sample:1};return render()}
  if(a==='lq'){ui.a[+x]=+y;return render()}
  if(a==='tx'){e.preventDefault();ui.tx=!ui.tx;return render()}
  if(a==='play'){   // read the listening text aloud with the phone's Danish voice

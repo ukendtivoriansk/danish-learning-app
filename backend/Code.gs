@@ -54,6 +54,8 @@ function handleRequest(request) {
 
   if (request.action === 'ping') return pingAI();
   if (request.action === 'correct') return correctText(request.text, request.topic);
+  if (request.action === 'deck') return getDeck();
+  if (request.action === 'review') return reviewWord(request.id, request.known);
   return { ok: false, message: 'Unknown action: ' + request.action };
 }
 
@@ -146,11 +148,131 @@ function correctText(text, topic) {
     .appendRow([now, topic || '', text.split(/\s+/).length, result.level, result.mistakes.length, text, result.corrected_text]);
   const mistakesSheet = getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)']);
   result.mistakes.forEach(m => mistakesSheet.appendRow([now, m.type, m.original, m.correction, m.explanation_en, m.rule_da]));
+  // New flashcards from this text: the C1 phrases + your word-choice and spelling mistakes.
+  addWords(result.better_phrases.map(p => ({ word: p.phrase, wordclass: 'udtryk', english: p.meaning_en, example_da: p.example_da, example_en: '', topic: 'writing' })), 'writing');
+  addWords(result.mistakes.filter(m => m.type === 'word choice' || m.type === 'spelling')
+    .map(m => ({ word: m.correction, wordclass: 'ikke: ' + m.original, english: m.explanation_en, example_da: m.rule_da, example_en: '', topic: 'writing' })), 'writing');
   logRequest('correct', answer.model + ' · ' + result.mistakes.length + ' mistakes');
 
   result.ok = true;
   result.model = answer.model;
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// 2c. Step 4 – Vocabulary: flashcards with spaced repetition.
+// ---------------------------------------------------------------------------
+// "Spaced repetition": each card sits in a box (0 to 5). Know it → next box, seen later.
+// Don't know it → back to box 0, seen again soon. Days to wait for each box:
+const BOX_DAYS = [0, 1, 3, 7, 14, 30];
+const NEW_WORDS_PER_DAY = 8;   // half business Danish, half daily life
+const WORD_HEADERS = ['Added', 'Word', 'Word class', 'English', 'Example (da)', 'Example (en)', 'Topic', 'Source', 'Box', 'Due'];
+
+const WORDS_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    words: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          word: { type: 'STRING', description: 'Danish word or expression. Verbs with "at", e.g. "at prioritere".' },
+          wordclass: { type: 'STRING', description: 'In Danish, e.g. "navneord · en, -er", "udsagnsord", "tillægsord", "udtryk".' },
+          english: { type: 'STRING' },
+          example_da: { type: 'STRING', description: 'Natural example sentence, C1 level.' },
+          example_en: { type: 'STRING' },
+          topic: { type: 'STRING', enum: ['business', 'daily'] },
+        },
+        required: ['word', 'wordclass', 'english', 'example_da', 'example_en', 'topic'],
+      },
+    },
+  },
+  required: ['words'],
+};
+
+/** Today as text, e.g. "2026-12-15". */
+function today_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+/** The date in n days, as text. */
+function inDays_(n) { return Utilities.formatDate(new Date(Date.now() + n * 864e5), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+/** A date cell from the Sheet as text (the Sheet may turn "2026-12-15" into a real date). */
+function dayText_(value) {
+  return value instanceof Date ? Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(value || '');
+}
+
+/** Adds words to the "Words" tab (skips words that are already there). */
+function addWords(words, source) {
+  const sheet = getOrCreateSheet('Words', WORD_HEADERS);
+  const known = new Set(sheet.getLastRow() > 1
+    ? sheet.getRange(2, 2, sheet.getLastRow() - 1, 1).getValues().map(r => String(r[0]).toLowerCase().trim()) : []);
+  const day = today_();
+  words.forEach(w => {
+    const key = String(w.word || '').toLowerCase().trim();
+    if (!key || known.has(key)) return;
+    known.add(key);
+    sheet.appendRow([day, w.word, w.wordclass, w.english, w.example_da, w.example_en, w.topic, source, 0, day]);
+  });
+}
+
+/** Asks Gemini for today's new words (half business Danish), avoiding words already learned. */
+function makeNewWords_(existingWords) {
+  const instructions = [
+    'Du er en dansklærer, som hjælper en voksen fransktalende kvinde fra B2 til C1.',
+    'Hun bor i Danmark og søger job inden for marketing, CRM og projektledelse.',
+    'Vælg nyttige ord og udtryk på C1-niveau, som en indfødt dansker faktisk bruger.',
+  ].join(' ');
+  const question = 'Giv mig ' + NEW_WORDS_PER_DAY + ' nye ord: ' + (NEW_WORDS_PER_DAY / 2) +
+    ' med topic "business" (erhvervsdansk: marketing, CRM, projektledelse, møder, e-mails, jobsamtaler, forhandling)' +
+    ' og ' + (NEW_WORDS_PER_DAY / 2) + ' med topic "daily" (hverdag, samfund, følelser, nyheder).' +
+    '\nBrug IKKE disse ord, som hun allerede har: ' + existingWords.slice(-300).join(', ');
+  const answer = askGemini(instructions, question, WORDS_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) return answer;
+  try { return { ok: true, words: JSON.parse(answer.text).words || [], model: answer.model }; }
+  catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
+}
+
+/**
+ * Today's flashcards: all cards that are due, plus today's new AI words
+ * (created on the first visit of the day).
+ */
+function getDeck() {
+  const sheet = getOrCreateSheet('Words', WORD_HEADERS);
+  const day = today_();
+  let rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, WORD_HEADERS.length).getValues() : [];
+  let note = '';
+
+  const newToday = rows.filter(r => dayText_(r[0]) === day && r[7] === 'ai').length;
+  if (newToday === 0) {
+    const made = makeNewWords_(rows.map(r => String(r[1])));
+    if (made.ok) {
+      addWords(made.words, 'ai');
+      logRequest('deck', made.model + ' · ' + made.words.length + ' new words');
+      rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, WORD_HEADERS.length).getValues();
+    } else {
+      note = made.message;   // no new words today, but the review cards still work
+    }
+  }
+
+  const cards = rows
+    .map((r, i) => ({ id: i + 2, w: r[1], cls: r[2], en: r[3], exda: r[4], exen: r[5], topic: r[6], box: Number(r[8]) || 0, due: dayText_(r[9]) }))
+    .filter(c => c.w && c.due <= day)
+    .sort((a, b) => a.box - b.box)   // hardest cards first
+    .slice(0, 30);
+  return { ok: true, cards: cards, total: rows.length, note: note };
+}
+
+/**
+ * Saves the answer for one card: known → next box (seen later), not known → box 0 (seen tomorrow).
+ * @param {number} id The row of the word in the "Words" tab.
+ * @param {boolean} known
+ */
+function reviewWord(id, known) {
+  const sheet = getOrCreateSheet('Words', WORD_HEADERS);
+  id = Number(id);
+  if (!(id >= 2 && id <= sheet.getLastRow())) return { ok: false, message: 'Unknown card.' };
+  const box = known ? Math.min((Number(sheet.getRange(id, 9).getValue()) || 0) + 1, BOX_DAYS.length - 1) : 0;
+  const due = inDays_(known ? BOX_DAYS[box] : 1);
+  sheet.getRange(id, 9, 1, 2).setValues([[box, due]]);
+  return { ok: true, box: box, due: due };
 }
 
 // ---------------------------------------------------------------------------
@@ -348,4 +470,11 @@ function testBackend() {
 function testCorrection() {
   const result = correctText('Jeg synes at arbejde hjemmefra er godt fordi man har ikke så meget transport. Men nogle gange jeg føler mig alene, og det er svært at snakke med kollegaerne. Derfor jeg tror at en blanding er det bedste for de fleste mennesker i dag.', 'Hjemmearbejde');
   console.log(JSON.stringify(result, null, 2));
+}
+
+/** Builds today's deck (creates the new words if needed). Look at the result in the "Execution log". */
+function testDeck() {
+  const deck = getDeck();
+  console.log(deck.cards.length + ' cards today (' + deck.total + ' words in total). ' + (deck.note || ''));
+  deck.cards.slice(0, 5).forEach(c => console.log('[' + c.topic + '] ' + c.w + ' = ' + c.en));
 }
