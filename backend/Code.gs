@@ -445,7 +445,7 @@ const SCENARIOS = {
 const CHAT_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    reply: { type: 'STRING', description: 'Your next line in the role-play, natural spoken Danish, 1-3 sentences, ending so she can answer.' },
+    reply: { type: 'STRING', description: 'Your next line in the role-play, natural spoken Danish, 1-2 short sentences (max 30 words), ending so she can answer.' },
     fix: { type: 'STRING', description: 'If her last message had a real mistake: the corrected sentence. Otherwise an empty string.' },
     fix_en: { type: 'STRING', description: 'Very short English explanation of the fix, or empty.' },
   },
@@ -465,7 +465,8 @@ function chatTurn(scenario, history, withVoice) {
   const transcript = history.length
     ? history.map(h => (h.role === 'me' ? 'Grace: ' : 'Dig: ') + String(h.text || '').slice(0, 1000)).join('\n')
     : '(Samtalen er ikke startet. Start den med en naturlig første replik.)';
-  const answer = askGemini(instructions, transcript, CHAT_SCHEMA, 'gemini-4-hydrogen');
+  const started = Date.now();
+  const answer = askGemini(instructions, transcript, CHAT_SCHEMA, 'fast');   // conversation: fastest model, so the reply comes quickly
   if (!answer.ok) return answer;
   let result;
   try { result = JSON.parse(answer.text); } catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
@@ -475,10 +476,13 @@ function chatTurn(scenario, history, withVoice) {
       .appendRow([new Date(), 'conversation', last ? last.text : '', result.fix, result.fix_en, '']);
   }
   result.ok = true;
-  if (withVoice) {   // also send the reply as natural speech, so the app needs only one request
-    const voice = makeVoice(result.reply, scenario);
+  result.textSeconds = Math.round((Date.now() - started) / 100) / 10;
+  if (withVoice) {
+    const voiceStart = Date.now();   // also send the reply as natural speech, so the app needs only one request
+    const voice = makeVoice(result.reply, scenario, true);
     if (voice.ok) { result.audio = voice.audio; result.mime = voice.mime; }
     else result.voiceError = voice.message;
+    result.voiceSeconds = Math.round((Date.now() - voiceStart) / 100) / 10;
   }
   return result;
 }
@@ -489,7 +493,7 @@ function chatTurn(scenario, history, withVoice) {
 // ---------------------------------------------------------------------------
 const VOICES = { listening: 'Kore', interview: 'Charon', client: 'Puck', manager: 'Aoede', colleague: 'Leda', feedback: 'Kore' };
 
-function makeVoice(text, who) {
+function makeVoice(text, who, fast) {
   text = String(text || '').trim().slice(0, 4000);
   if (!text) return { ok: false, message: 'No text to read.' };
   const props = PropertiesService.getScriptProperties();
@@ -508,6 +512,7 @@ function makeVoice(text, who) {
   let listFetched = false;
   if (!models.length) { models = findVoiceModels(key); listFetched = true; }
   if (!models.length) return { ok: false, message: 'No AI voice model found for this key.' };
+  if (fast) models = models.filter(m => /lite/.test(m)).concat(models.filter(m => !/lite/.test(m)));   // conversation: quickest voice first
 
   let response = null, model = '', tries = 0;
   for (let i = 0; i < models.length && tries < 3; i++) {
@@ -596,6 +601,7 @@ function askGemini(instructions, question, schema, preferModel) {
   let listFetched = false;
   if (!models.length) { models = findAvailableModels(key); listFetched = true; }
   if (!models.length) models = [AI_DEFAULT_MODEL];
+  if (preferModel === 'fast') preferModel = models.filter(m => /lite/.test(m))[0] || '';   // 'fast' = a quick "lite" model
   if (preferModel && !props.getProperty('AI_MODEL')) models = [preferModel].concat(models.filter(m => m !== preferModel));
 
   let response = null, model = '', tries = 0;

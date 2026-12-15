@@ -179,7 +179,7 @@ function listenOnce(onText,onNothing,onLive){
  const r=new SR();hrec=r;r.lang='da-DK';r.continuous=true;r.interimResults=true;
  let text='',timer=null,done=false;
  const finish=()=>{if(done)return;done=true;clearTimeout(timer);try{r.stop()}catch(e){}if(hrec===r)hrec=null;if(r.cancelled)return;text.trim()?onText(text.trim()):onNothing()};
- r.onresult=e=>{text=Array.from(e.results).map(x=>x[0].transcript).join(' ').replace(/\s+/g,' ');if(onLive)onLive(text);clearTimeout(timer);timer=setTimeout(finish,1800)};
+ r.onresult=e=>{text=Array.from(e.results).map(x=>x[0].transcript).join(' ').replace(/\s+/g,' ');if(onLive)onLive(text);clearTimeout(timer);timer=setTimeout(finish,1500)};
  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')r.blocked=true};
  r.onend=finish;
  try{r.start();return true}catch(e){hrec=null;return false}
@@ -312,12 +312,12 @@ tale(){
   const sc=SCEN.find(c=>c[0]===ui.scen),mine=ui.hist.filter(h=>h.role==='me').length;
   return`${head(s,esc(sc[1]))}${tabs}
   <div class="opts">${ui.hist.map(h=>h.role==='ai'
-   ?`<div class="panel" style="padding:14px 16px"><p lang="da">${esc(h.text)}</p><button class="ghost" data-a="say:${ui.hist.indexOf(h)}" style="margin-top:8px;min-height:40px;padding:6px 12px">🔊</button></div>`
+   ?`<div class="panel" style="padding:14px 16px"><p lang="da">${esc(h.text)}</p>${h.t?`<p class="en" style="font-size:12px;opacity:.6;margin-top:4px">${esc(h.t)}</p>`:''}<button class="ghost" data-a="say:${ui.hist.indexOf(h)}" style="margin-top:8px;min-height:40px;padding:6px 12px">🔊</button></div>`
    :`<div class="expl" style="margin-left:24px"><p lang="da">${esc(h.text)}</p>${h.fix?`<p style="margin-top:6px;font-size:14px">✏️ <b lang="da">${esc(h.fix)}</b><br><span class="en">${esc(h.fix_en)}</span></p>`:''}</div>`).join('')}</div>
   ${ui.err?errBox(ui.err):''}
   <button class="${ui.hf?'know':'ghost'}" data-a="hf">🎧 Håndfri · Hands-free: ${ui.hf?'TIL · ON':'FRA · OFF'}</button>
   ${ui.hf?(ui.hfPaused?`<button class="cta" data-a="hftap"><span>🎙️ Tryk og tal<small>Tap and talk: I send when you pause</small></span><i>${svg('play',18)}</i></button>`
-   :`<p class="note" role="status">${ui.speaking?'🔊 Taler… · Speaking…':ui.busy?'💭 Tænker… · Thinking…':ui.listening?'🎙️ Lytter… tal bare · Listening, just talk. I send it when you pause.':''}</p>`)
+   :`<p class="note" role="status">${ui.speaking?'🔊 Taler… · Speaking…':ui.busy?'💭 Tænker… · Thinking…':ui.listening?'🎙️ Lytter… tal bare · Listening, just talk. I send it when you pause (1.5 s).':''}</p>`)
    :ui.busy?`<p class="note">💭 Tænker… · Thinking…</p>`:''}
   <div class="panel" style="display:grid;gap:8px"><textarea id="said" class="search" lang="da" rows="3" placeholder="Dit svar… · Your answer…" style="resize:vertical">${esc(ui.said)}</textarea>
    <div class="row2">${mic('said')}<button class="know" data-a="send" ${ui.busy?'disabled':''}>Send</button></div></div>
@@ -456,7 +456,7 @@ function chatSend(){
   if(ui.scen!==sc)return;
   ui.busy=0;
   if(r.ok){const last=ui.hist.filter(h=>h.role==='me').pop();if(last&&r.fix){last.fix=r.fix;last.fix_en=r.fix_en}
-   ui.hist.push({role:'ai',text:r.reply});
+   ui.hist.push({role:'ai',text:r.reply,t:r.textSeconds!=null?`⏱ tekst ${r.textSeconds}s${r.voiceSeconds!=null?' · stemme '+r.voiceSeconds+'s':''}${r.voiceError?' · '+r.voiceError:''}`:''});
    if(r.audio)voiceCache[r.reply]=audioURL(r.audio,r.mime);
    if(location.hash==='#tale'){ui.speaking=1;aiTalk(r.reply,sc)}}
   else{ui.err=r.message;ui.hf=0}
