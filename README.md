@@ -8,4 +8,5 @@ vocabulary, listening, grammar, writing and speaking.
 - `app.js`: the screens and what the buttons do
 - `manifest.json` + `icons/`: "Add to home screen" settings
 
-Step 1: all screens work with sample lessons. Later steps add fresh AI lessons (Gemini) through a Google Apps Script backend.
+Step 1: all screens work with sample lessons.
+Step 2: `backend/Code.gs` (Google Apps Script) connects the app to Gemini. Set it up once, then paste its link in the app under Fremskridt → AI-forbindelse.

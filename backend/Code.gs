@@ -1,0 +1,259 @@
+/**
+ * Dansk C1 – the hidden "backend" (the part that works behind the screen).
+ *
+ * Where it lives: in Apps Script, attached to your Google Sheet "Dansk C1 data".
+ * What it does:
+ *   - receives requests from the app on your phone,
+ *   - asks Gemini (Google's AI) and sends the answer back,
+ *   - writes a line in the "Log" tab of the Sheet for each request.
+ *
+ * Settings to add in Apps Script → ⚙️ Project Settings → Script Properties:
+ *   - GEMINI_API_KEY (required): your free key from aistudio.google.com.
+ *   - APP_CODE       (required): a password of your choice. The app sends it with
+ *                                each request, so strangers can't use your AI quota.
+ *   - AI_DAILY_LIMIT (optional): max AI requests per day (100 by default).
+ *   - AI_MODEL       (optional): force one Gemini model (otherwise chosen automatically).
+ */
+
+const AI_DEFAULT_MODEL = 'gemini-4-hydrogen';
+const AI_DEFAULT_LIMIT = 100;
+
+// ---------------------------------------------------------------------------
+// 1. Entry point: the app sends a POST request here.
+//    "POST" = a way of sending data to a web address (here, a small JSON text).
+// ---------------------------------------------------------------------------
+function doPost(e) {
+  let result;
+  try {
+    const request = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    result = handleRequest(request);
+  } catch (error) {
+    console.error(error);
+    result = { ok: false, message: 'Server error: ' + error.message };
+  }
+  // ContentService = Apps Script's way of answering with plain text (here JSON).
+  return ContentService.createTextOutput(JSON.stringify(result))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// Opening the link in a browser (GET) just shows that the backend is alive.
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, message: 'Dansk C1 backend is running.' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Checks the access code, then runs the requested action.
+ * @param {Object} request Ex. { action: 'ping', code: 'my-code' }
+ */
+function handleRequest(request) {
+  const props = PropertiesService.getScriptProperties();
+  const appCode = props.getProperty('APP_CODE');
+  if (!appCode) return { ok: false, message: 'APP_CODE is missing in the Script Properties.' };
+  if (String(request.code || '') !== appCode) return { ok: false, message: 'Wrong access code.' };
+
+  if (request.action === 'ping') return pingAI();
+  return { ok: false, message: 'Unknown action: ' + request.action };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Step 2 test: ask Gemini for one short Danish sentence.
+// ---------------------------------------------------------------------------
+function pingAI() {
+  const answer = askGemini(
+    'Du er en venlig dansklærer. Svar kun på dansk, i én kort sætning.',
+    'Sig hej til Grace og giv hende et nyttigt dansk ord på C1-niveau med forklaring.'
+  );
+  logRequest('ping', answer.ok ? answer.model : 'error: ' + answer.message);
+  if (!answer.ok) return answer;
+  return { ok: true, text: answer.text, model: answer.model };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Talking to Gemini (reused by every later step).
+// ---------------------------------------------------------------------------
+/**
+ * Sends instructions + a question to Gemini and returns its text answer.
+ * Tries up to 3 models: if one is overloaded (503) it moves on to the next.
+ * @param {string} instructions How the AI should behave (the "system instruction").
+ * @param {string} question What we ask.
+ * @param {Object=} schema Optional: the exact shape of a JSON answer.
+ * @return {{ok:boolean, text?:string, model?:string, message?:string}}
+ */
+function askGemini(instructions, question, schema) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GEMINI_API_KEY');
+  if (!key) return { ok: false, message: 'GEMINI_API_KEY is missing in the Script Properties.' };
+  if (!reserveAIRequest(props)) return { ok: false, message: 'Daily AI limit reached. Try again tomorrow.' };
+
+  const body = {
+    systemInstruction: { parts: [{ text: instructions }] },
+    contents: [{ role: 'user', parts: [{ text: question }] }],
+    generationConfig: { temperature: 0.7 },
+  };
+  if (schema) {
+    body.generationConfig.responseMimeType = 'application/json';
+    body.generationConfig.responseSchema = schema;
+  }
+
+  // The list of models to try, best first (remembered between requests).
+  let models = props.getProperty('AI_MODEL') ? [props.getProperty('AI_MODEL').trim()]
+    : JSON.parse(props.getProperty('AI_MODELS') || '[]');
+  let listFetched = false;
+  if (!models.length) { models = findAvailableModels(key); listFetched = true; }
+  if (!models.length) models = [AI_DEFAULT_MODEL];
+
+  let response = null, model = '', tries = 0;
+  for (let i = 0; i < models.length && tries < 3; i++) {
+    model = models[i];
+    tries++;
+    response = callGemini(model, key, body);
+    const code = response.getResponseCode();
+    if (code === 200) {
+      // The model that worked goes first next time.
+      if (!props.getProperty('AI_MODEL')) {
+        props.setProperty('AI_MODELS', JSON.stringify([model].concat(models.filter(m => m !== model))));
+      }
+      break;
+    }
+    if (code === 404 && !listFetched && !props.getProperty('AI_MODEL')) {
+      models = findAvailableModels(key);   // model retired: ask Google for a fresh list, once
+      listFetched = true;
+      i = -1;
+      continue;
+    }
+    if (![429, 500, 503].includes(code)) break;   // other errors: no point trying another model
+  }
+
+  const status = response.getResponseCode();
+  if (status !== 200) {
+    console.error('Gemini (' + model + ') answered ' + status + ': ' + response.getContentText().slice(0, 1000));
+    return { ok: false, message: aiErrorMessage(status, response.getContentText()) };
+  }
+  const data = JSON.parse(response.getContentText());
+  const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+  const text = parts.map(p => p.text || '').join('').trim();
+  if (!text) return { ok: false, message: 'The AI sent an empty answer. Try again.' };
+  return { ok: true, text: text, model: model };
+}
+
+/** One call to Gemini. UrlFetchApp = "fetch a web address". muteHttpExceptions: get errors back instead of crashing. */
+function callGemini(model, key, body) {
+  const send = b => UrlFetchApp.fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-goog-api-key': key },
+      payload: JSON.stringify(b),
+      muteHttpExceptions: true,
+    });
+  // Recent models "think" before answering, which is slow. Minimal thinking is enough here.
+  const thinking = thinkingSetting(model);
+  if (!thinking) return send(body);
+  const fast = JSON.parse(JSON.stringify(body));
+  fast.generationConfig.thinkingConfig = thinking;
+  const response = send(fast);
+  if (response.getResponseCode() === 400 && /thinking/i.test(response.getContentText())) return send(body);
+  return response;
+}
+
+/** "Think as little as possible" setting, depending on the model version. */
+function thinkingSetting(model) {
+  const version = parseFloat((String(model).match(/^gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+  if (version >= 3) return { thinkingLevel: 'low' };
+  if (version >= 2.5) return { thinkingBudget: 0 };
+  return null;
+}
+
+/** Asks Google which models this key can use, and ranks them best first. */
+function findAvailableModels(key) {
+  const response = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+    headers: { 'x-goog-api-key': key },
+    muteHttpExceptions: true,
+  });
+  if (response.getResponseCode() !== 200) return [];
+  return rankModels(JSON.parse(response.getContentText()).models || []).slice(0, 5);
+}
+
+/**
+ * Ranks Gemini models for our use. Keeps the free text models ("hydrogen" and "flash") and prefers:
+ * stable over preview, then Gemini 4 Hydrogen (best free model for correcting Danish),
+ * then "lite" (faster, less busy), then the newest version.
+ */
+function rankModels(models) {
+  const names = models
+    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => String(m.name || '').replace(/^models\//, ''))
+    .filter(n => /^gemini-\d/.test(n) && /flash|hydrogen/.test(n) && !/tts|image|audio|live|embedding|thinking/.test(n));
+  const score = n => {
+    const version = parseFloat((n.match(/^gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+    return [/preview|exp/.test(n) ? 0 : 1, /hydrogen/.test(n) ? 1 : 0, /lite/.test(n) ? 1 : 0, version];
+  };
+  return names.sort((a, b) => {
+    const sa = score(a), sb = score(b);
+    for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return sb[i] - sa[i];
+    return a.length - b.length;
+  });
+}
+
+/** Counts today's AI requests and refuses above the daily limit. */
+function reserveAIRequest(props) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const day = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    const limit = Number(props.getProperty('AI_DAILY_LIMIT')) || AI_DEFAULT_LIMIT;
+    const counter = JSON.parse(props.getProperty('AI_COUNTER') || '{}');
+    const used = counter.day === day ? counter.count : 0;
+    if (used >= limit) return false;
+    props.setProperty('AI_COUNTER', JSON.stringify({ day: day, count: used + 1 }));
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** A clear message for each Google error code. */
+function aiErrorMessage(status, text) {
+  let detail = '';
+  try { detail = JSON.parse(text).error.message || ''; } catch (error) { /* no detail */ }
+  if (status === 429) return 'The free AI quota is used up for now. Try again in a minute.';
+  if (status === 401 || status === 403 || /api key/i.test(detail)) return 'Google refused the API key. Check GEMINI_API_KEY in the Script Properties.';
+  if (status === 404) return 'No AI model found for this key. Check the key on aistudio.google.com.';
+  if (status === 503 || status === 500) return 'Google\'s AI is very busy right now. Try again in a few minutes.';
+  if (status === 400) return 'Google refused the request' + (detail ? ': ' + detail.slice(0, 200) : '.');
+  return 'The AI is not answering right now (error ' + status + ').';
+}
+
+// ---------------------------------------------------------------------------
+// 4. The Google Sheet: a "Log" tab with one line per request.
+// ---------------------------------------------------------------------------
+function logRequest(action, detail) {
+  const sheet = getOrCreateSheet('Log', ['Date', 'Action', 'Detail']);
+  sheet.appendRow([new Date(), action, detail]);
+}
+
+/** Returns the tab with this name, creating it (with a header row) if needed. */
+function getOrCreateSheet(name, headers) {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = book.getSheetByName(name);
+  if (!sheet) {
+    sheet = book.insertSheet(name);
+    sheet.appendRow(headers);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+// ---------------------------------------------------------------------------
+// 5. Tests you can run from the Apps Script editor (choose the function, then ▶ Run).
+// ---------------------------------------------------------------------------
+/** Checks the settings and asks Gemini one question. Look at the result in the "Execution log". */
+function testBackend() {
+  const props = PropertiesService.getScriptProperties();
+  console.log('GEMINI_API_KEY: ' + (props.getProperty('GEMINI_API_KEY') ? 'OK' : 'MISSING'));
+  console.log('APP_CODE: ' + (props.getProperty('APP_CODE') ? 'OK' : 'MISSING'));
+  const result = pingAI();
+  console.log(result.ok ? '✅ Gemini (' + result.model + '): ' + result.text : '❌ ' + result.message);
+}

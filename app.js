@@ -67,6 +67,23 @@ const mins=()=>S.reduce((a,s)=>a+(st.done[s.id]?s.m:0),0);   // minutes done tod
 const nextS=()=>S.find(s=>!s.soon&&!st.done[s.id]);          // next skill to do
 let ui={};   // temporary state of the screen you are on (current card, answers…)
 
+// ---------- 4b. Connection to the AI backend (step 2) ----------
+// The backend link and access code are saved on THIS device only (not in the public code),
+// so nobody reading the code on GitHub can use your AI quota.
+let cfg={url:'',code:''};
+try{cfg=Object.assign(cfg,JSON.parse(localStorage.getItem('dc1cfg')||'{}'))}catch(e){}
+const saveCfg=()=>{try{localStorage.setItem('dc1cfg',JSON.stringify(cfg))}catch(e){}};
+// Sends one request to the backend and returns its answer, e.g. {ok:true, text:'…'}.
+// No "Content-Type" header on purpose: that keeps it a "simple request" that Apps Script accepts.
+async function callAI(action,data){
+ if(!cfg.url)return{ok:false,message:'Add your backend link first · Tilføj først dit backend-link'};
+ try{
+  const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify(Object.assign({action:action,code:cfg.code},data||{}))});
+  return await r.json();
+ }catch(err){return{ok:false,message:'Could not reach the backend. Check the link and your internet. · Ingen forbindelse.'}}
+}
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));   // show text safely
+
 // ---------- 5. Small building blocks reused on several screens ----------
 const app=document.getElementById('app'),nav=document.getElementById('nav');
 const head=(s,sub)=>`<div class="shead"><button class="back" data-a="home" aria-label="Tilbage · Back">${svg('back')}</button><h1>${s.da}<span>${s.en} · ${s.m} min${sub?' · '+sub:''}</span></h1></div>`;
@@ -143,6 +160,19 @@ skriv(){
  <div class="panel" style="text-align:center;display:grid;gap:12px;justify-items:center;padding:32px 20px"><span class="check" style="width:96px;height:96px;border-radius:32px">${svg('pen',40)}</span><h2 style="font-size:28px">Kommer i trin 3</h2><p class="en" style="color:inherit">Writing unlocks in step 3. You’ll write a 250-word opinion piece (debatindlæg) each day and get feedback on grammar and word choice.</p></div>
  ${ctaBtn('Tilbage til i dag','Back to today','home')}`},
 
+// AI settings: paste the backend link + access code, then test the AI
+setup(){
+ return`<div class="shead"><button class="back" data-a="go:stats" aria-label="Tilbage · Back">${svg('back')}</button><h1>AI-forbindelse<span>AI connection · step 2</span></h1></div>
+ <div class="panel" style="display:grid;gap:12px">
+  <label class="kick" for="cfg-url">Backend-link · Backend link (ends with /exec)</label>
+  <input class="search" id="cfg-url" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(cfg.url)}" autocomplete="off">
+  <label class="kick" for="cfg-code">Adgangskode · Access code (APP_CODE)</label>
+  <input class="search" id="cfg-code" type="password" value="${esc(cfg.code)}" autocomplete="off">
+  <button class="ghost" data-a="cfgsave">${ui.saved?'✓ Gemt · Saved':'Gem · Save'}</button>
+ </div>
+ ${ctaBtn(ui.busy?'Spørger AI…':'Test AI','Gemini says hello in Danish','aitest',ui.busy)}
+ ${ui.res?`<div class="expl" role="status" style="${ui.res.ok?'':'background:var(--nobg);color:var(--no)'}">${ui.res.ok?`<b>✅ Det virker!</b> ${esc(ui.res.text)}<br><span class="en">Model: ${esc(ui.res.model)}</span>`:`<b>❌</b> ${esc(ui.res.message)}`}</div>`:''}`},
+
 // My words: the words you saved with the heart, with a search box
 words(){
  const q=(ui.s||'').toLowerCase();
@@ -161,6 +191,7 @@ stats(){
  <div class="kpis"><div class="kpi c4"><b>4</b><span>dage i træk · day streak</span></div><div class="kpi c1"><b>${m}</b><span>min i dag · today</span></div><div class="kpi c3"><b>${st.saved.length}</b><span>gemte ord · saved words</span></div><div class="kpi c2"><b>6t 20m</b><span>denne måned · this month</span></div></div>
  <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Denne uge · This week</h2><div class="week">${wk.map((v,j)=>`<div class="${j===ix?'today':''}"><span>${v||''}</span><i style="height:${v/45*100}%"></i><span>${wd[j]}</span></div>`).join('')}</div></div>
  <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Minutter pr. færdighed · By skill</h2><div class="skills">${S.filter(s=>!s.soon).map(s=>`<div><span>${s.da}</span><s><i style="width:${tot[s.id]/150*100}%"></i></s><em>${tot[s.id]}</em></div>`).join('')}</div></div>
+ <button class="cta" data-a="go:setup"><span>AI-forbindelse<small>${cfg.url?'AI connection · connected':'AI connection · not set up yet'}</small></span><i>${svg('play',18)}</i></button>
  <p class="note">Sample history, except today’s minutes.</p>`}};
 
 // "Well done" screen after finishing a skill
@@ -212,6 +243,13 @@ app.addEventListener('click',e=>{
    const c=document.querySelector('.ring .pr'),k=document.getElementById('clk');if(c){c.style.strokeDashoffset=565.5*(1-ui.t/120);k.textContent=`${Math.floor(ui.t/60)}:${String(ui.t%60).padStart(2,'0')}`}},1000);return render()}
  if(a==='trs'){clearInterval(tm);tm=null;ui.t=120;ui.run=0;return render()}
  if(a==='rate'){ui.r=+x;return render()}
+ if(a==='cfgsave'){   // save the backend link and code on this device
+  cfg.url=document.getElementById('cfg-url').value.trim();cfg.code=document.getElementById('cfg-code').value.trim();saveCfg();
+  ui.saved=1;ui.res=null;return render()}
+ if(a==='aitest'){   // ask the backend to ping Gemini
+  cfg.url=document.getElementById('cfg-url').value.trim()||cfg.url;cfg.code=document.getElementById('cfg-code').value.trim()||cfg.code;saveCfg();
+  ui.busy=1;ui.res=null;render();
+  callAI('ping').then(res=>{ui.busy=0;ui.res=res;if(location.hash==='#setup')render()});return}
  if(a==='fin'){stopAll();const s=S.find(v=>v.id===x);app.innerHTML=finish(s);window.scrollTo(0,0);return}
 });
 
