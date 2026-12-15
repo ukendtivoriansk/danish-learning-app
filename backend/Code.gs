@@ -59,7 +59,8 @@ function handleRequest(request) {
   if (request.action === 'grammar') return makeGrammarLesson();
   if (request.action === 'listening') return makeListening();
   if (request.action === 'speaking') return speakingFeedback(request.text, request.topic);
-  if (request.action === 'chat') return chatTurn(request.scenario, request.history);
+  if (request.action === 'chat') return chatTurn(request.scenario, request.history, request.voice);
+  if (request.action === 'voice') return makeVoice(request.text, request.voice);
   if (request.action === 'grammarResult') return saveGrammarResult(request.topic, request.score, request.total);
   return { ok: false, message: 'Unknown action: ' + request.action };
 }
@@ -456,7 +457,7 @@ const CHAT_SCHEMA = {
  * @param {string} scenario One of the SCENARIOS keys.
  * @param {Object[]} history [{role:'ai'|'me', text:'…'}, …] The conversation so far.
  */
-function chatTurn(scenario, history) {
+function chatTurn(scenario, history, withVoice) {
   const role = SCENARIOS[scenario];
   if (!role) return { ok: false, message: 'Unknown scenario.' };
   history = (Array.isArray(history) ? history : []).slice(-20);
@@ -474,7 +475,91 @@ function chatTurn(scenario, history) {
       .appendRow([new Date(), 'conversation', last ? last.text : '', result.fix, result.fix_en, '']);
   }
   result.ok = true;
+  if (withVoice) {   // also send the reply as natural speech, so the app needs only one request
+    const voice = makeVoice(result.reply, scenario);
+    if (voice.ok) { result.audio = voice.audio; result.mime = voice.mime; }
+    else result.voiceError = voice.message;
+  }
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Natural voice: Gemini text-to-speech ("TTS") reads Danish text aloud like a real person.
+// Each role has its own voice. You can force one voice with the property AI_VOICE (ex. Kore).
+// ---------------------------------------------------------------------------
+const VOICES = { listening: 'Kore', interview: 'Charon', client: 'Puck', manager: 'Aoede', colleague: 'Leda', feedback: 'Kore' };
+
+function makeVoice(text, who) {
+  text = String(text || '').trim().slice(0, 4000);
+  if (!text) return { ok: false, message: 'No text to read.' };
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GEMINI_API_KEY');
+  if (!key) return { ok: false, message: 'GEMINI_API_KEY is missing in the Script Properties.' };
+  if (!reserveAIRequest(props)) return { ok: false, message: 'Daily AI limit reached. Try again tomorrow.' };
+  const voiceName = props.getProperty('AI_VOICE') || VOICES[who] || 'Kore';
+  const body = {
+    contents: [{ role: 'user', parts: [{ text: text }] }],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName } } },
+    },
+  };
+  let models = JSON.parse(props.getProperty('TTS_MODELS') || '[]');
+  let listFetched = false;
+  if (!models.length) { models = findVoiceModels(key); listFetched = true; }
+  if (!models.length) return { ok: false, message: 'No AI voice model found for this key.' };
+
+  let response = null, model = '', tries = 0;
+  for (let i = 0; i < models.length && tries < 3; i++) {
+    model = models[i];
+    tries++;
+    response = postToGemini_(model, key, body);
+    let code = response.getResponseCode();
+    if (code === 400 && /voice/i.test(response.getContentText())) {   // unknown voice name: use the default voice
+      const plain = JSON.parse(JSON.stringify(body));
+      delete plain.generationConfig.speechConfig;
+      response = postToGemini_(model, key, plain);
+      code = response.getResponseCode();
+    }
+    if (code === 200) { props.setProperty('TTS_MODELS', JSON.stringify([model].concat(models.filter(m => m !== model)))); break; }
+    if (code === 404 && !listFetched) { models = findVoiceModels(key); listFetched = true; i = -1; continue; }
+    if (![429, 500, 503].includes(code)) break;
+  }
+  const status = response.getResponseCode();
+  if (status !== 200) {
+    console.error('Gemini voice (' + model + ') answered ' + status + ': ' + response.getContentText().slice(0, 1000));
+    return { ok: false, message: aiErrorMessage(status, response.getContentText()) };
+  }
+  const parts = (((JSON.parse(response.getContentText()).candidates || [])[0] || {}).content || {}).parts || [];
+  const audio = parts.map(p => p.inlineData).filter(Boolean)[0];
+  if (!audio || !audio.data) return { ok: false, message: 'The AI voice sent no sound. Try again.' };
+  return { ok: true, audio: audio.data, mime: audio.mimeType || 'audio/L16;rate=24000', model: model };
+}
+
+/** Plain call to a Gemini model (no "thinking" setting: voice models don't use it). */
+function postToGemini_(model, key, body) {
+  return UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+    method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key },
+    payload: JSON.stringify(body), muteHttpExceptions: true,
+  });
+}
+
+/** Finds the voice models ("tts") this key can use: Flash before Lite (more natural), newest first, Pro last. */
+function findVoiceModels(key) {
+  const response = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+    headers: { 'x-goog-api-key': key }, muteHttpExceptions: true,
+  });
+  if (response.getResponseCode() !== 200) return [];
+  const names = (JSON.parse(response.getContentText()).models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => String(m.name || '').replace(/^models\//, ''))
+    .filter(n => /tts/.test(n));
+  const score = n => [/pro/.test(n) ? 0 : 1, parseFloat((n.match(/^gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1]), /lite/.test(n) ? 0 : 1];
+  return names.sort((a, b) => {
+    const sa = score(a), sb = score(b);
+    for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return sb[i] - sa[i];
+    return a.length - b.length;
+  }).slice(0, 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -692,6 +777,11 @@ function testListening() {
 }
 
 /** Starts a job-interview role-play. Look at the result in the "Execution log". */
+function testVoice() {
+  const result = makeVoice('Hej Grace! Skal vi tage en kop kaffe, inden mødet går i gang?', 'colleague');
+  console.log(result.ok ? 'Voice OK: ' + result.model + ', ' + result.mime + ', ' + Math.round(result.audio.length / 1024) + ' KB' : result.message);
+}
+
 function testChat() {
   console.log(JSON.stringify(chatTurn('interview', []), null, 2));
 }

@@ -109,7 +109,7 @@ const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 // iPhone fixes: voices load late, cancel() right before speak() can make Safari silent,
 // and long texts can stop early, so we read the text sentence by sentence.
 let daVoice=null;
-function findVoice(){try{daVoice=speechSynthesis.getVoices().find(v=>/^da/i.test(v.lang))||daVoice}catch(e){}}
+function findVoice(){try{const da=speechSynthesis.getVoices().filter(v=>/^da/i.test(v.lang));daVoice=da.find(v=>/premium|enhanced|forbedret|neural|natural/i.test(v.name))||da[0]||daVoice}catch(e){}}
 try{findVoice();speechSynthesis.addEventListener('voiceschanged',findVoice)}catch(e){}
 let speakId=0;
 function speak(text,rate,onend,onfail){
@@ -125,6 +125,40 @@ function speak(text,rate,onend,onfail){
   setTimeout(()=>{if(id===speakId&&!started&&!speechSynthesis.speaking&&onfail)onfail()},2500);
   return true}catch(e){return false}
 }
+// ---------- Natural AI voice (Gemini) ----------
+// The backend turns text into real speech. iPhones only play sound started by a tap,
+// so the first tap "unlocks" one audio player that we reuse for every AI voice.
+const player=new Audio();let audioUnlocked=false;
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+function unlockAudio(){if(audioUnlocked)return;audioUnlocked=true;try{player.src=SILENT;const p=player.play();if(p)p.catch(()=>{})}catch(e){}}
+const aiVoiceOn=()=>!!cfg.url&&cfg.voice!=='phone';
+// Gemini sends raw sound ("PCM"); we add a small WAV header so the phone can play it.
+function audioURL(b64,mime){
+ const bin=atob(b64),n=bin.length,bytes=new Uint8Array(n);for(let i=0;i<n;i++)bytes[i]=bin.charCodeAt(i);
+ if(/wav|mpeg|mp3|ogg|aac/i.test(mime||''))return URL.createObjectURL(new Blob([bytes],{type:mime}));
+ const rate=+((mime||'').match(/rate=(\d+)/)||[0,24000])[1],h=new DataView(new ArrayBuffer(44));
+ const w=(o,t)=>{for(let i=0;i<4;i++)h.setUint8(o+i,t.charCodeAt(i))};
+ w(0,'RIFF');h.setUint32(4,36+n,true);w(8,'WAVE');w(12,'fmt ');h.setUint32(16,16,true);h.setUint16(20,1,true);h.setUint16(22,1,true);
+ h.setUint32(24,rate,true);h.setUint32(28,rate*2,true);h.setUint16(32,2,true);h.setUint16(34,16,true);w(36,'data');h.setUint32(40,n,true);
+ return URL.createObjectURL(new Blob([h.buffer,bytes],{type:'audio/wav'}));
+}
+function playURL(url,rate,onend){
+ try{speechSynthesis.cancel()}catch(e){}
+ player.onended=()=>{if(onend)onend()};player.src=url;player.playbackRate=rate||1;
+ const p=player.play();return p?p:Promise.resolve();
+}
+const voiceCache={};
+// Say a Danish text with the AI voice (or the phone voice as backup). who = which voice (role).
+async function sayText(text,who,onend,rate){
+ unlockAudio();
+ if(aiVoiceOn()){
+  let url=voiceCache[text];
+  if(!url){const r=await callAI('voice',{text:text,voice:who||'feedback'});if(r.ok&&r.audio)url=voiceCache[text]=audioURL(r.audio,r.mime)}
+  if(url){try{await playURL(url,rate,onend);return true}catch(e){}}
+ }
+ speak(text,rate||.95,onend,onend);return false;
+}
+
 // Speech-to-text ("speech recognition"): the phone listens and writes what you say in a text box.
 // If the phone doesn't support it, you can use the 🎤 key of the iPhone keyboard instead.
 let rec=null;
@@ -138,6 +172,19 @@ function startListening(boxId,onstop){
  rec.onend=()=>{rec=null;if(onstop)onstop()};
  try{rec.start();return true}catch(e){rec=null;return false}
 }
+// Hands-free: listen once, and send by itself after you stop talking for 1.8 seconds.
+let hrec=null;
+function listenOnce(onText,onNothing,onLive){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return false;
+ const r=new SR();hrec=r;r.lang='da-DK';r.continuous=true;r.interimResults=true;
+ let text='',timer=null,done=false;
+ const finish=()=>{if(done)return;done=true;clearTimeout(timer);try{r.stop()}catch(e){}if(hrec===r)hrec=null;if(r.cancelled)return;text.trim()?onText(text.trim()):onNothing()};
+ r.onresult=e=>{text=Array.from(e.results).map(x=>x[0].transcript).join(' ').replace(/\s+/g,' ');if(onLive)onLive(text);clearTimeout(timer);timer=setTimeout(finish,1800)};
+ r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')r.blocked=true};
+ r.onend=finish;
+ try{r.start();return true}catch(e){hrec=null;return false}
+}
+function stopHF(){if(hrec){hrec.cancelled=true;try{hrec.stop()}catch(e){}hrec=null}}
 function stopListening(){if(rec){try{rec.stop()}catch(e){}}}
 const words=t=>String(t||'').trim()?String(t).trim().split(/\s+/).length:0;
 // Shows a list of corrections (used by writing and speaking)
@@ -208,17 +255,17 @@ lyt(){
  if(!ui.L){
   if(cfg.url&&!ui.sample){
    if(ui.err)return`${head(s)}${errBox(ui.err)}${ctaBtn('Prøv igen','Try again','lytretry')}<button class="ghost" data-a="lytsample">Brug eksempeløvelse · Use the sample</button>`;
-   if(!ui.loading){ui.loading=1;callAI('listening').then(r=>{ui.loading=0;if(r.ok){ui.L=r;ui.a=[]}else ui.err=r.message;if(location.hash==='#lyt')render()})}
+   if(!ui.loading){ui.loading=1;callAI('listening').then(r=>{ui.loading=0;if(r.ok){ui.L=r;ui.a=[];loadLytVoice()}else ui.err=r.message;if(location.hash==='#lyt')render()})}
    return`${head(s)}${loadingBox('head','Laver din lytteøvelse…','The AI is writing today\'s news clip: 10–30 seconds.')}`;
   }
-  ui.L={title:'Firedages arbejdsuge i kommunerne',kind:'daily',text:TXT,questions:LQ.map(q=>({q_da:q[0],q_en:q[1],options:q[2],answer:q[3]})),words:[]};ui.a=[];
+  ui.L={title:'Firedages arbejdsuge i kommunerne',kind:'daily',text:TXT,questions:LQ.map(q=>({q_da:q[0],q_en:q[1],options:q[2],answer:q[3]})),words:[]};ui.a=[];loadLytVoice();
  }
  const L=ui.L,Q=L.questions,all=Q.every((_,j)=>ui.a[j]!=null);
  return`${head(s,L.kind==='business'?'💼 Erhverv · Business':'🏠 Hverdag · Daily')}
  <div class="panel"><p class="kick">Lyt to gange · Listen twice</p><h2 style="font-size:22px;margin:4px 0 14px" lang="da">${esc(L.title)}</h2>
   <div class="player ${ui.p?'playing':''}"><button class="play" data-a="play" aria-label="${ui.p?'Pause':'Afspil · Play'}">${svg(ui.p?'pause':'play',26)}</button><div class="wave" aria-hidden="true">${Array.from({length:28},(_,j)=>`<i style="height:${20+((j*37)%80)}%;animation-delay:${(j%7)*.12}s"></i>`).join('')}</div></div>
   <button class="ghost" data-a="slow" style="margin-top:12px">${ui.slow?'🐢 Langsomt · Slow (on)':'🐢 Langsomt · Slow'}</button>
-  <p class="en" id="amsg" style="margin-top:10px">${ui.msg||'Bruger telefonens danske stemme · Uses your phone’s Danish voice'}</p>
+  <p class="en" id="amsg" style="margin-top:10px">${esc(ui.msg||lytVoiceMsg())}</p>
   <details ${ui.tx?'open':''}><summary data-a="tx">Vis tekst · Show transcript</summary><p lang="da">${esc(L.text)}</p>
   ${L.words.length?`<div class="chips" style="margin-top:10px">${L.words.map(w=>`<span><b lang="da">${esc(w.word)}</b> · ${esc(w.english)}</span>`).join('')}</div>`:''}</details></div>
  ${Q.map((q,j)=>`<div class="panel"><p class="kick">Spørgsmål ${j+1} · ${esc(q.q_en)}</p><h3 style="font-size:19px;margin:4px 0 12px" lang="da">${esc(q.q_da)}</h3><div class="opts">${q.options.map((o,k)=>{const a=ui.a[j];const cl=a==null?'':k===q.answer?'ok':k===a?'no':'';return`<button class="opt ${cl}" data-a="lq:${j}:${k}" ${a!=null?'disabled':''} lang="da">${esc(o)}</button>`}).join('')}</div></div>`).join('')}
@@ -267,7 +314,11 @@ tale(){
   <div class="opts">${ui.hist.map(h=>h.role==='ai'
    ?`<div class="panel" style="padding:14px 16px"><p lang="da">${esc(h.text)}</p><button class="ghost" data-a="say:${ui.hist.indexOf(h)}" style="margin-top:8px;min-height:40px;padding:6px 12px">🔊</button></div>`
    :`<div class="expl" style="margin-left:24px"><p lang="da">${esc(h.text)}</p>${h.fix?`<p style="margin-top:6px;font-size:14px">✏️ <b lang="da">${esc(h.fix)}</b><br><span class="en">${esc(h.fix_en)}</span></p>`:''}</div>`).join('')}</div>
-  ${ui.busy?`<p class="note">…</p>`:''}${ui.err?errBox(ui.err):''}
+  ${ui.err?errBox(ui.err):''}
+  <button class="${ui.hf?'know':'ghost'}" data-a="hf">🎧 Håndfri · Hands-free: ${ui.hf?'TIL · ON':'FRA · OFF'}</button>
+  ${ui.hf?(ui.hfPaused?`<button class="cta" data-a="hftap"><span>🎙️ Tryk og tal<small>Tap and talk: I send when you pause</small></span><i>${svg('play',18)}</i></button>`
+   :`<p class="note" role="status">${ui.speaking?'🔊 Taler… · Speaking…':ui.busy?'💭 Tænker… · Thinking…':ui.listening?'🎙️ Lytter… tal bare · Listening, just talk. I send it when you pause.':''}</p>`)
+   :ui.busy?`<p class="note">💭 Tænker… · Thinking…</p>`:''}
   <div class="panel" style="display:grid;gap:8px"><textarea id="said" class="search" lang="da" rows="3" placeholder="Dit svar… · Your answer…" style="resize:vertical">${esc(ui.said)}</textarea>
    <div class="row2">${mic('said')}<button class="know" data-a="send" ${ui.busy?'disabled':''}>Send</button></div></div>
   ${micHelp}
@@ -331,6 +382,10 @@ setup(){
   <button class="ghost" data-a="cfgsave">${ui.saved?'✓ Gemt · Saved':'Gem · Save'}</button>
  </div>
  ${ctaBtn(ui.busy?'Spørger AI…':'Test AI','Gemini says hello in Danish','aitest',ui.busy)}
+ <div class="panel" style="display:grid;gap:10px"><p class="kick">Stemme · Voice</p>
+  <div class="row2"><button class="${cfg.voice!=='phone'?'know':'again'}" data-a="voiceset:ai">🎧 AI (naturlig)</button><button class="${cfg.voice==='phone'?'know':'again'}" data-a="voiceset:phone">📱 Telefon</button></div>
+  <p class="en">AI voice sounds like a real person (needs the backend, uses your daily AI quota). Phone voice works offline.</p>
+  <button class="ghost" data-a="voicetest">🔊 Test stemmen · Test the voice</button></div>
  ${ui.res?`<div class="expl" role="status" style="${ui.res.ok?'':'background:var(--nobg);color:var(--no)'}">${ui.res.ok?`<b>✅ Det virker!</b> ${esc(ui.res.text)}<br><span class="en">Model: ${esc(ui.res.model)}</span>`:`<b>❌</b> ${esc(ui.res.message)}`}</div>`:''}`},
 
 // My words: the words you saved with the heart, with a search box
@@ -375,15 +430,52 @@ function finish(s,extra){
 // ---------- 7. Showing a screen ----------
 // The part after "#" in the address (#home, #ord, #stats…) says which screen to show.
 let tm=null;
-function stopAll(){clearInterval(tm);tm=null;stopListening();try{speechSynthesis.cancel()}catch(e){}}   // stop timer, microphone and voice
+function stopAll(){clearInterval(tm);tm=null;stopListening();stopHF();try{player.pause()}catch(e){}try{speechSynthesis.cancel()}catch(e){}}   // stop timer, microphone and voice
 // Sends the conversation so far to the AI; its answer is added and read aloud.
+// Listening: get the natural AI voice for the text in the background, as soon as the lesson is ready.
+function lytEnded(){ui.p=0;if(location.hash==='#lyt')render()}
+function loadLytVoice(){
+ if(!aiVoiceOn())return;const L=ui.L;ui.au={loading:1};
+ callAI('voice',{text:L.text,voice:'listening'}).then(r=>{
+  if(ui.L!==L)return;
+  if(r.ok&&r.audio){ui.au={url:audioURL(r.audio,r.mime)};
+   if(ui.waitPlay){ui.waitPlay=0;ui.msg=null;playURL(ui.au.url,ui.slow?.8:1,lytEnded).then(()=>{ui.p=1;if(location.hash==='#lyt')render()}).catch(()=>{ui.msg='Tryk ▶ igen · Tap ▶ again';if(location.hash==='#lyt')render()})}}
+  else{ui.au={err:r.message||'no sound'};if(ui.waitPlay){ui.waitPlay=0;ui.msg='AI-stemmen virker ikke lige nu: tryk ▶ for telefonens stemme · AI voice unavailable, tap ▶ for the phone voice'}}
+  if(location.hash==='#lyt')render()});
+}
+function lytVoiceMsg(){
+ if(!aiVoiceOn())return'📱 Bruger telefonens danske stemme · Uses your phone’s Danish voice';
+ if(!ui.au||ui.au.loading)return'Henter naturlig AI-stemme… · Getting the natural AI voice…';
+ if(ui.au.url)return'🎧 Naturlig AI-stemme klar · Natural AI voice ready';
+ return'📱 Telefonens stemme (AI-stemme: '+ui.au.err+')';
+}
+// Conversation: send the chat, play the answer with the role's voice, then (hands-free) listen again.
 function chatSend(){
- callAI('chat',{scenario:ui.scen,history:ui.hist.map(h=>({role:h.role,text:h.text}))}).then(r=>{
+ const sc=ui.scen;
+ callAI('chat',{scenario:sc,history:ui.hist.map(h=>({role:h.role,text:h.text})),voice:aiVoiceOn()}).then(r=>{
+  if(ui.scen!==sc)return;
   ui.busy=0;
   if(r.ok){const last=ui.hist.filter(h=>h.role==='me').pop();if(last&&r.fix){last.fix=r.fix;last.fix_en=r.fix_en}
-   ui.hist.push({role:'ai',text:r.reply});if(location.hash==='#tale')speak(r.reply)}
-  else ui.err=r.message;
+   ui.hist.push({role:'ai',text:r.reply});
+   if(r.audio)voiceCache[r.reply]=audioURL(r.audio,r.mime);
+   if(location.hash==='#tale'){ui.speaking=1;aiTalk(r.reply,sc)}}
+  else{ui.err=r.message;ui.hf=0}
   if(location.hash==='#tale'){render();window.scrollTo(0,document.body.scrollHeight)}});
+}
+function aiTalk(text,sc){
+ let done=false;
+ const after=()=>{if(done)return;done=true;ui.speaking=0;if(location.hash!=='#tale'||ui.scen!==sc)return;if(ui.hf)hfListen();else render()};
+ const url=voiceCache[text];
+ if(url)playURL(url,1,after).catch(()=>speak(text,.95,after,after));
+ else speak(text,.95,after,after);
+}
+function hfListen(){
+ ui.said='';ui.listening=1;ui.hfPaused=0;ui.micmsg=null;render();window.scrollTo(0,document.body.scrollHeight);
+ const ok=listenOnce(
+  t=>{ui.listening=0;ui.hist.push({role:'me',text:t});ui.said='';ui.busy=1;ui.err=null;render();chatSend()},
+  ()=>{ui.listening=0;if(ui.hf){ui.hfPaused=1;render()}},
+  t=>{ui.said=t;const b=document.getElementById('said');if(b)b.value=t});
+ if(!ok){ui.listening=0;ui.hf=0;ui.micmsg='Your phone can\'t listen here, so hands-free is off. Use the 🎤 key on your keyboard.';render()}
 }
 function render(){
  const r=location.hash.slice(1);const k=V_[r]?r:'home';
@@ -417,13 +509,19 @@ app.addEventListener('click',e=>{
  if(a==='decksample'){ui={sample:1};return render()}
  if(a==='lq'){ui.a[+x]=+y;return render()}
  if(a==='tx'){e.preventDefault();ui.tx=!ui.tx;return render()}
- if(a==='play'){   // read the listening text aloud with the phone's Danish voice
-  if(ui.p){stopAll();ui.p=0;return render()}
-  const ok=speak(ui.L.text,ui.slow?.75:.95,()=>{ui.p=0;if(location.hash==='#lyt')render()},
+ if(a==='play'){   // read the listening text aloud: natural AI voice if ready, else the phone's Danish voice
+  if(ui.p){try{player.pause();speechSynthesis.cancel()}catch(e){}ui.p=0;ui.msg=null;return render()}
+  const rate=ui.slow?.8:1;
+  if(ui.au&&ui.au.url){
+   if(player.src===ui.au.url&&!player.ended&&player.currentTime>0){player.playbackRate=rate;player.play()}
+   else playURL(ui.au.url,rate,lytEnded).catch(()=>{});
+   ui.p=1;ui.msg=null;return render()}
+  if(ui.au&&ui.au.loading){unlockAudio();ui.waitPlay=1;ui.msg='Henter AI-stemmen… · Getting the natural voice, it starts by itself in a few seconds';return render()}
+  const ok=speak(ui.L.text,ui.slow?.75:.95,lytEnded,
    ()=>{ui.p=0;ui.msg='🔇 Ingen lyd? Slå lydløs fra (knappen på siden af iPhone) og skru op for lyden · No sound? Turn off Silent mode and turn the volume up';if(location.hash==='#lyt')render()});
-  ui.p=1;ui.msg=ok?'Afspiller · Playing'+(daVoice?'':' (ingen dansk stemme fundet · no Danish voice found)'):'Ingen stemme · Voice not available: read the transcript';if(!ok)ui.tx=1;
+  ui.p=1;ui.msg=ok?'📱 Telefonens stemme · Phone voice':'Ingen stemme · Voice not available: read the transcript';if(!ok)ui.tx=1;
   return render()}
- if(a==='slow'){ui.slow=!ui.slow;stopAll();ui.p=0;return render()}
+ if(a==='slow'){ui.slow=!ui.slow;if(ui.au&&ui.au.url&&ui.p){player.playbackRate=ui.slow?.8:1;return render()}stopAll();ui.p=0;return render()}
  if(a==='lytretry'){ui={};return render()}
  if(a==='lytsample'){ui={sample:1};return render()}
  if(a==='gq'){ui.a=+x;if(ui.a===ui.L.questions[ui.g].answer)ui.r++;return render()}
@@ -439,7 +537,7 @@ app.addEventListener('click',e=>{
  if(a==='ttopic'){ui.ti=(ui.ti+1)%TOPICS.length;return render()}
  if(a==='tclear'){ui.said='';return render()}
  if(a==='tagain'){ui.res=null;ui.said='';ui.t=120;return render()}
- if(a==='saybetter'){speak(ui.res.better_version);return}
+ if(a==='saybetter'){sayText(ui.res.better_version,'feedback');return}
  if(a==='mic'){   // start / stop the phone listening to you
   if(ui.rec){stopListening();return}
   const ok=startListening(x,()=>{ui.rec=0;ui.micmsg=null;if(location.hash==='#tale')render()});
@@ -449,15 +547,23 @@ app.addEventListener('click',e=>{
   stopListening();ui.busy=1;ui.res=null;render();
   callAI('speaking',{text:ui.said,topic:TOPICS[ui.ti][0]}).then(res=>{ui.busy=0;ui.res=res;if(location.hash==='#tale'){render();window.scrollTo(0,0)}});return}
  if(a==='scen'){   // choose a role-play (empty = back to the list)
-  stopAll();ui.scen=x||null;ui.hist=[];ui.said='';ui.err=null;if(!x)return render();
+  unlockAudio();stopAll();ui.scen=x||null;ui.hist=[];ui.said='';ui.err=null;ui.speaking=0;ui.listening=0;ui.hfPaused=0;if(!x)return render();
   ui.busy=1;render();chatSend();return}
- if(a==='send'){stopListening();if(!words(ui.said))return;ui.hist.push({role:'me',text:ui.said.trim()});ui.said='';ui.busy=1;ui.err=null;render();chatSend();return}
- if(a==='say'){speak(ui.hist[+x].text);return}
+ if(a==='send'){unlockAudio();stopListening();stopHF();ui.listening=0;if(!words(ui.said))return;ui.hist.push({role:'me',text:ui.said.trim()});ui.said='';ui.busy=1;ui.err=null;render();chatSend();return}
+ if(a==='say'){sayText(ui.hist[+x].text,ui.scen);return}
+ if(a==='hf'){   // hands-free on/off
+  unlockAudio();ui.hf=!ui.hf;ui.hfPaused=0;
+  if(ui.hf){stopListening();ui.rec=0;if(!ui.busy&&!ui.speaking){hfListen();return}}
+  else{stopHF();ui.listening=0;try{player.pause();speechSynthesis.cancel()}catch(e){}ui.speaking=0}
+  return render()}
+ if(a==='hftap'){unlockAudio();hfListen();return}
  if(a==='topic'){ui.ti=(ui.ti+1)%TOPICS.length;return render()}
  if(a==='rewrite'){ui.res=null;return render()}
  if(a==='correct'){   // send the text to the AI for correction
   ui.busy=1;ui.res=null;render();
   callAI('correct',{text:st.draft||'',topic:TOPICS[ui.ti][0]}).then(res=>{ui.busy=0;ui.res=res;if(location.hash==='#skriv'){render();window.scrollTo(0,0)}});return}
+ if(a==='voiceset'){cfg.voice=x;saveCfg();return render()}
+ if(a==='voicetest'){sayText('Hej Grace! Velkommen til din danske træning. Skal vi gå i gang?','colleague');return}
  if(a==='cfgsave'){   // save the backend link and code on this device
   cfg.url=document.getElementById('cfg-url').value.trim();cfg.code=document.getElementById('cfg-code').value.trim();saveCfg();
   ui.saved=1;ui.res=null;return render()}

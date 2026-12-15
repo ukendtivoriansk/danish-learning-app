@@ -16,3 +16,4 @@ Step 5: Grammar. The AI picks a C1 grammar topic from your own mistakes and make
 Step 6: Listening. A new AI text every time (business or daily life), read aloud in Danish, with a slow mode, transcript, questions and key words.
 Step 7: Speaking. Monologue: talk (mic or keyboard dictation), get C1 feedback and a better version. Conversation: role-plays (job interview, client, manager, colleague) with small corrections.
 Step 8: Progress. Real streak, minutes this week and month, and minutes per skill.
+Natural voice + hands-free: the backend action "voice" uses Gemini text-to-speech (a different voice per role). In Samtale, "Hands-free" listens, sends when you pause, plays the answer and listens again. Phone voice stays as backup (Fremskridt → AI-forbindelse → Stemme).
