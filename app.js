@@ -106,10 +106,24 @@ async function callAI(action,data){
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));   // show text safely
 
 // Read Danish text aloud with the phone's Danish voice. rate: 1 = normal, 0.75 = slow.
-function speak(text,rate,onend){
- try{const u=new SpeechSynthesisUtterance(text);u.lang='da-DK';u.rate=rate||.95;
-  const dv=speechSynthesis.getVoices().find(v=>/^da/i.test(v.lang));if(dv)u.voice=dv;
-  u.onend=onend||null;speechSynthesis.cancel();speechSynthesis.speak(u);return !!dv}catch(e){return false}
+// iPhone fixes: voices load late, cancel() right before speak() can make Safari silent,
+// and long texts can stop early, so we read the text sentence by sentence.
+let daVoice=null;
+function findVoice(){try{daVoice=speechSynthesis.getVoices().find(v=>/^da/i.test(v.lang))||daVoice}catch(e){}}
+try{findVoice();speechSynthesis.addEventListener('voiceschanged',findVoice)}catch(e){}
+let speakId=0;
+function speak(text,rate,onend,onfail){
+ try{findVoice();const id=++speakId;
+  if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel();
+  const parts=String(text).match(/[^.!?]+[.!?]*\s*/g)||[String(text)];
+  let started=false;
+  parts.forEach((p,k)=>{const u=new SpeechSynthesisUtterance(p.trim());u.lang='da-DK';u.rate=rate||.95;if(daVoice)u.voice=daVoice;
+   u.onstart=()=>{started=true};
+   if(k===parts.length-1)u.onend=()=>{if(id===speakId&&onend)onend()};
+   speechSynthesis.speak(u)});
+  speechSynthesis.resume();
+  setTimeout(()=>{if(id===speakId&&!started&&!speechSynthesis.speaking&&onfail)onfail()},2500);
+  return true}catch(e){return false}
 }
 // Speech-to-text ("speech recognition"): the phone listens and writes what you say in a text box.
 // If the phone doesn't support it, you can use the 🎤 key of the iPhone keyboard instead.
@@ -405,8 +419,9 @@ app.addEventListener('click',e=>{
  if(a==='tx'){e.preventDefault();ui.tx=!ui.tx;return render()}
  if(a==='play'){   // read the listening text aloud with the phone's Danish voice
   if(ui.p){stopAll();ui.p=0;return render()}
-  const ok=speak(ui.L.text,ui.slow?.75:.95,()=>{ui.p=0;if(location.hash==='#lyt')render()});
-  ui.p=1;ui.msg=ok?'Afspiller · Playing':'Ingen dansk stemme fundet: læs teksten · No Danish voice found, read the transcript';if(!ok)ui.tx=1;
+  const ok=speak(ui.L.text,ui.slow?.75:.95,()=>{ui.p=0;if(location.hash==='#lyt')render()},
+   ()=>{ui.p=0;ui.msg='🔇 Ingen lyd? Slå lydløs fra (knappen på siden af iPhone) og skru op for lyden · No sound? Turn off Silent mode and turn the volume up';if(location.hash==='#lyt')render()});
+  ui.p=1;ui.msg=ok?'Afspiller · Playing'+(daVoice?'':' (ingen dansk stemme fundet · no Danish voice found)'):'Ingen stemme · Voice not available: read the transcript';if(!ok)ui.tx=1;
   return render()}
  if(a==='slow'){ui.slow=!ui.slow;stopAll();ui.p=0;return render()}
  if(a==='lytretry'){ui={};return render()}
