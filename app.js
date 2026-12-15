@@ -184,9 +184,10 @@ function startListening(boxId,onstop){
 let hrec=null;
 function listenOnce(onText,onNothing,onLive){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return false;
- const r=new SR();hrec=r;r.lang='da-DK';r.continuous=true;r.interimResults=true;
+ const r=new SR();hrec=r;r.lang='da-DK';r.continuous=!/iPhone|iPad|iPod/.test(navigator.userAgent);r.interimResults=true;   // iPhone: one sentence at a time works better
  let text='',timer=null,done=false;
- const finish=()=>{if(done)return;done=true;clearTimeout(timer);try{r.stop()}catch(e){}if(hrec===r)hrec=null;if(r.cancelled)return;text.trim()?onText(text.trim()):onNothing()};
+ const guard=setTimeout(()=>{if(!text)finish()},9000);   // nothing heard after 9 s: stop and show the "Tap and talk" button
+ const finish=()=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(guard);try{r.stop()}catch(e){}if(hrec===r)hrec=null;if(r.cancelled)return;text.trim()?onText(text.trim()):onNothing()};
  r.onresult=e=>{text=Array.from(e.results).map(x=>x[0].transcript).join(' ').replace(/\s+/g,' ');if(onLive)onLive(text);clearTimeout(timer);timer=setTimeout(finish,1500)};
  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')r.blocked=true};
  r.onend=finish;
@@ -324,7 +325,7 @@ tale(){
    :`<div class="expl" style="margin-left:24px"><p lang="da">${esc(h.text)}</p>${h.fix?`<p style="margin-top:6px;font-size:14px">✏️ <b lang="da">${esc(h.fix)}</b><br><span class="en">${esc(h.fix_en)}</span></p>`:''}</div>`).join('')}</div>
   ${ui.err?errBox(ui.err):''}
   <button class="${ui.hf?'know':'ghost'}" data-a="hf">🎧 Håndfri · Hands-free: ${ui.hf?'TIL · ON':'FRA · OFF'}</button>
-  ${ui.hf?(ui.hfPaused?`<button class="cta" data-a="hftap"><span>🎙️ Tryk og tal<small>Tap and talk: I send when you pause</small></span><i>${svg('play',18)}</i></button>`
+  ${ui.hf?(ui.hfPaused?`<button class="cta" data-a="hftap"><span>🎙️ Tryk og tal<small>Your iPhone needs a tap to listen. Tap, talk, and I send when you pause</small></span><i>${svg('play',18)}</i></button>`
    :`<p class="note" role="status">${ui.speaking?'🔊 Taler… · Speaking…':ui.busy?'💭 Tænker… · Thinking…':ui.listening?'🎙️ Lytter… tal bare · Listening, just talk. I send it when you pause (1.5 s).':''}</p>`)
    :ui.busy?`<p class="note">💭 Tænker… · Thinking…</p>`:''}
   <div class="panel" style="display:grid;gap:8px"><textarea id="said" class="search" lang="da" rows="3" placeholder="Dit svar… · Your answer…" style="resize:vertical">${esc(ui.said)}</textarea>
@@ -547,6 +548,7 @@ app.addEventListener('click',e=>{
  if(a==='tagain'){ui.res=null;ui.said='';ui.t=120;return render()}
  if(a==='saybetter'){sayText(ui.res.better_version,'feedback');return}
  if(a==='mic'){   // start / stop the phone listening to you
+  if(ui.mode==='chat'&&ui.hf){unlockAudio();stopHF();hfListen();return}
   if(ui.rec){stopListening();return}
   const ok=startListening(x,()=>{ui.rec=0;ui.micmsg=null;if(location.hash==='#tale')render()});
   ui.rec=ok?1:0;ui.micmsg=ok?'Lytter… tal dansk · Listening… speak Danish':'Your phone can\'t listen here. Tap the text box and use the 🎤 key on your keyboard.';
