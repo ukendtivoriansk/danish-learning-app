@@ -80,6 +80,8 @@ let st={day:today(),done:{},saved:[0,3,5]};
 try{const s=JSON.parse(localStorage.getItem('dc1app')||'null');if(s)st=Object.assign(st,s)}catch(e){}
 if(st.day!==today()){st.day=today();st.done={}}   // new day: start again at 45 minutes
 // "Mine ord": saved words are kept as {w: word, cls: word class, en: English}
+if(!st.hist)st.hist={};   // minutes per day, e.g. {'2026-12-15': 45}
+if(!st.tot)st.tot={};     // minutes per skill, e.g. {ord: 120}
 if(!st.mine)st.mine=(st.saved||[]).map(j=>V[j]&&{w:V[j][0],cls:V[j][1],en:V[j][2]}).filter(Boolean);
 const save=()=>{try{localStorage.setItem('dc1app',JSON.stringify(st))}catch(e){}};
 const mins=()=>S.reduce((a,s)=>a+(st.done[s.id]?s.m:0),0);   // minutes done today
@@ -103,6 +105,38 @@ async function callAI(action,data){
 }
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));   // show text safely
 
+// Read Danish text aloud with the phone's Danish voice. rate: 1 = normal, 0.75 = slow.
+function speak(text,rate,onend){
+ try{const u=new SpeechSynthesisUtterance(text);u.lang='da-DK';u.rate=rate||.95;
+  const dv=speechSynthesis.getVoices().find(v=>/^da/i.test(v.lang));if(dv)u.voice=dv;
+  u.onend=onend||null;speechSynthesis.cancel();speechSynthesis.speak(u);return !!dv}catch(e){return false}
+}
+// Speech-to-text ("speech recognition"): the phone listens and writes what you say in a text box.
+// If the phone doesn't support it, you can use the 🎤 key of the iPhone keyboard instead.
+let rec=null;
+function startListening(boxId,onstop){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR)return false;
+ rec=new SR();rec.lang='da-DK';rec.continuous=true;rec.interimResults=false;
+ rec.onresult=e=>{const box=document.getElementById(boxId);let add='';
+  for(let k=e.resultIndex;k<e.results.length;k++)if(e.results[k].isFinal)add+=e.results[k][0].transcript+' ';
+  if(box&&add){box.value=(box.value+' '+add).trim();box.dispatchEvent(new Event('input',{bubbles:true}))}};
+ rec.onend=()=>{rec=null;if(onstop)onstop()};
+ try{rec.start();return true}catch(e){rec=null;return false}
+}
+function stopListening(){if(rec){try{rec.stop()}catch(e){}}}
+const words=t=>String(t||'').trim()?String(t).trim().split(/\s+/).length:0;
+// Shows a list of corrections (used by writing and speaking)
+const mistakesHTML=ms=>ms.map((m,k)=>`<div class="panel"><p class="kick">${k+1} · ${esc(m.type)}</p><p style="margin-top:6px" lang="da"><s style="color:var(--no)">${esc(m.original)}</s> → <b style="color:var(--ok)">${esc(m.correction)}</b></p><p class="en" style="margin-top:6px">${esc(m.explanation_en)}</p>${m.rule_da?`<p style="margin-top:4px;font-size:14px" lang="da">📌 ${esc(m.rule_da)}</p>`:''}</div>`).join('');
+const errBox=msg=>`<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(msg)}</div>`;
+const loadingBox=(icon,title,sub)=>`<div class="panel" style="text-align:center;display:grid;gap:12px;justify-items:center;padding:32px 20px"><span class="check" style="width:96px;height:96px;border-radius:32px">${svg(icon,40)}</span><h2 style="font-size:24px">${title}</h2><p class="en" style="color:inherit">${sub}</p></div>`;
+// Role-play conversations (same list as in the backend)
+const SCEN=[
+['interview','💼 Jobsamtale','Job interview for a marketing & CRM role'],
+['client','🤝 Kundemøde','Client meeting about a delayed campaign'],
+['manager','📋 1:1 med din leder','1:1 with your new manager'],
+['colleague','☕ Kaffepause','Small talk with a colleague']];
+
 // ---------- 5. Small building blocks reused on several screens ----------
 const app=document.getElementById('app'),nav=document.getElementById('nav');
 const head=(s,sub)=>`<div class="shead"><button class="back" data-a="home" aria-label="Tilbage · Back">${svg('back')}</button><h1>${s.da}<span>${s.en} · ${s.m} min${sub?' · '+sub:''}</span></h1></div>`;
@@ -115,14 +149,14 @@ const V_={
 // Home ("I dag" = today)
 home(){
  const m=mins(),n=nextS();
- return`<div class="top"><span>Dansk C1</span><span class="pill">Trin 4 · Step 4</span></div>
+ return`<div class="top"><span>Dansk C1</span><span class="pill">🔥 ${streak()} ${streak()===1?'dag':'dage'}</span></div>
  <section class="big" aria-live="polite"><b>${45-m}</b><p>${m===0?'minutter i dag<span>minutes to go today</span>':n?'minutter tilbage<span>minutes left today</span>':'minutter tilbage<span>All done today 🎉</span>'}</p></section>
  <div class="bar" aria-hidden="true">${S.map(s=>`<i style="width:${st.done[s.id]?s.m/45*100:0}%"></i>`).join('')}</div>
  ${n?ctaBtn(`${m?'Fortsæt':'Start'} ${n.da}`,`${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Godt gået!','All done today · see your progress','go:stats')}
  <section class="grid" aria-label="Dagens plan · Today's plan">${S.map(s=>`<button class="tile ${s.c} ${st.done[s.id]?'done':''}" data-a="go:${s.id}">
   <span class="min">${st.done[s.id]?'✓ ':''}${s.m} min</span><span class="ic">${svg(s.i)}</span>
   <span>${s.soon?'<span class="tag">Trin 3 · Step 3</span>':n&&n.id===s.id?'<span class="tag">Næste · Next</span>':''}<h2>${s.da}</h2><span class="en">${s.en}</span></span></button>`).join('')}</section>
- <p class="note">Writing and vocabulary use the AI. The other lessons are samples for now.</p>`},
+ <p class="note">${cfg.url?'Fresh AI lessons every day ✨':'Sample lessons: connect the AI in Fremskridt → AI-forbindelse.'}</p>`},
 
 // Vocabulary: today's flashcards from your Google Sheet (step 4).
 // "Again" puts the card at the back, "Know it" removes it. Each answer is saved in the Sheet
@@ -153,40 +187,100 @@ ord(){
  <div style="display:flex;gap:10px;align-items:center"><button class="save" data-a="save" aria-pressed="${sv}" aria-label="Gem ord · Save word">${svg('heart')}</button><span class="en" style="color:inherit">${sv?'Gemt i Mine ord · Saved':'Gem ordet · Save to My words'}</span></div>
  <div class="row2"><button class="again" data-a="again">Igen · Again</button><button class="know" data-a="know">Kan det · Know it</button></div>`},
 
-// Listening: the phone reads the text aloud, then 3 questions
+// Listening: the AI writes a short news item (business or daily life), the phone reads it aloud,
+// then you answer the questions (step 6).
 lyt(){
- const s=S[1];if(!ui.a)ui={a:[],tx:0};
- const all=ui.a.length===LQ.length&&ui.a.every(x=>x!=null);
- return`${head(s,'Nyhedsindslag · News clip')}
- <div class="panel"><p class="kick">Lyt to gange · Listen twice</p><h2 style="font-size:22px;margin:4px 0 14px">Firedages arbejdsuge i kommunerne</h2>
+ const s=S[1];
+ if(!ui.L){
+  if(cfg.url&&!ui.sample){
+   if(ui.err)return`${head(s)}${errBox(ui.err)}${ctaBtn('Prøv igen','Try again','lytretry')}<button class="ghost" data-a="lytsample">Brug eksempeløvelse · Use the sample</button>`;
+   if(!ui.loading){ui.loading=1;callAI('listening').then(r=>{ui.loading=0;if(r.ok){ui.L=r;ui.a=[]}else ui.err=r.message;if(location.hash==='#lyt')render()})}
+   return`${head(s)}${loadingBox('head','Laver din lytteøvelse…','The AI is writing today\'s news clip: 10–30 seconds.')}`;
+  }
+  ui.L={title:'Firedages arbejdsuge i kommunerne',kind:'daily',text:TXT,questions:LQ.map(q=>({q_da:q[0],q_en:q[1],options:q[2],answer:q[3]})),words:[]};ui.a=[];
+ }
+ const L=ui.L,Q=L.questions,all=Q.every((_,j)=>ui.a[j]!=null);
+ return`${head(s,L.kind==='business'?'💼 Erhverv · Business':'🏠 Hverdag · Daily')}
+ <div class="panel"><p class="kick">Lyt to gange · Listen twice</p><h2 style="font-size:22px;margin:4px 0 14px" lang="da">${esc(L.title)}</h2>
   <div class="player ${ui.p?'playing':''}"><button class="play" data-a="play" aria-label="${ui.p?'Pause':'Afspil · Play'}">${svg(ui.p?'pause':'play',26)}</button><div class="wave" aria-hidden="true">${Array.from({length:28},(_,j)=>`<i style="height:${20+((j*37)%80)}%;animation-delay:${(j%7)*.12}s"></i>`).join('')}</div></div>
+  <button class="ghost" data-a="slow" style="margin-top:12px">${ui.slow?'🐢 Langsomt · Slow (on)':'🐢 Langsomt · Slow'}</button>
   <p class="en" id="amsg" style="margin-top:10px">${ui.msg||'Bruger telefonens danske stemme · Uses your phone’s Danish voice'}</p>
-  <details ${ui.tx?'open':''}><summary data-a="tx">Vis tekst · Show transcript</summary><p lang="da">${TXT}</p></details></div>
- ${LQ.map((q,j)=>`<div class="panel"><p class="kick">Spørgsmål ${j+1} · ${q[1]}</p><h3 style="font-size:19px;margin:4px 0 12px">${q[0]}</h3><div class="opts">${q[2].map((o,k)=>{const a=ui.a[j];const cl=a==null?'':k===q[3]?'ok':k===a?'no':'';return`<button class="opt ${cl}" data-a="lq:${j}:${k}" ${a!=null?'disabled':''}>${o}</button>`}).join('')}</div></div>`).join('')}
- ${ctaBtn('Afslut lytning','Finish · +10 min','fin:lyt',!all)}`},
+  <details ${ui.tx?'open':''}><summary data-a="tx">Vis tekst · Show transcript</summary><p lang="da">${esc(L.text)}</p>
+  ${L.words.length?`<div class="chips" style="margin-top:10px">${L.words.map(w=>`<span><b lang="da">${esc(w.word)}</b> · ${esc(w.english)}</span>`).join('')}</div>`:''}</details></div>
+ ${Q.map((q,j)=>`<div class="panel"><p class="kick">Spørgsmål ${j+1} · ${esc(q.q_en)}</p><h3 style="font-size:19px;margin:4px 0 12px" lang="da">${esc(q.q_da)}</h3><div class="opts">${q.options.map((o,k)=>{const a=ui.a[j];const cl=a==null?'':k===q.answer?'ok':k===a?'no':'';return`<button class="opt ${cl}" data-a="lq:${j}:${k}" ${a!=null?'disabled':''} lang="da">${esc(o)}</button>`}).join('')}</div></div>`).join('')}
+ ${ctaBtn('Afslut lytning',`Finish · +10 min${all?' · '+Q.filter((q,j)=>ui.a[j]===q.answer).length+'/'+Q.length:''}`,'fin:lyt',!all)}`},
 
-// Grammar: pick the correct sentence, then see the explanation
+// Grammar: a short AI lesson built from your own mistakes (step 5), then pick the correct sentence.
 gram(){
- const s=S[2];if(ui.g==null)ui={g:0,a:null,r:0};
- if(ui.g>=GQ.length)return finish(s,`${ui.r} af ${GQ.length} rigtige`);
- const q=GQ[ui.g];
- return`${head(s,'Ordstilling · Word order')}${dots(GQ.length,ui.g)}
- <div class="panel"><p class="kick">Regel · Rule</p><p style="margin-top:4px"><b>ikke, aldrig, altid, også</b> står <b>før verbet</b> i en ledsætning.</p><p class="en" style="margin-top:4px">These adverbs go before the verb in a subordinate clause (after at, hvis, fordi, selvom…).</p></div>
+ const s=S[2];
+ if(!ui.L){
+  if(cfg.url&&!ui.sample){
+   if(ui.err)return`${head(s)}${errBox(ui.err)}${ctaBtn('Prøv igen','Try again','gramretry')}<button class="ghost" data-a="gramsample">Brug eksempeløvelse · Use the sample lesson</button>`;
+   if(!ui.loading){ui.loading=1;callAI('grammar').then(r=>{ui.loading=0;
+    if(r.ok){ui.L=r;ui.g=0;ui.a=null;ui.r=0}else ui.err=r.message;
+    if(location.hash==='#gram')render()})}
+   return`${head(s)}${loadingBox('gram','Laver din lektion…','The AI is building today\'s lesson from your own mistakes: 10–30 seconds.')}`;
+  }
+  ui.L={topic_da:'Ordstilling',topic_en:'Word order',rule_da:'ikke, aldrig, altid, også står før verbet i en ledsætning.',rule_en:'These adverbs go before the verb in a subordinate clause (after at, hvis, fordi, selvom…).',questions:GQ.map(q=>({options:q[0],answer:q[1],explanation:q[2]}))};ui.g=0;ui.a=null;ui.r=0;
+ }
+ const L=ui.L,Q=L.questions;
+ if(ui.g>=Q.length){
+  if(cfg.url&&!ui.sample&&!ui.sent){ui.sent=1;callAI('grammarResult',{topic:L.topic_da,score:ui.r,total:Q.length})}
+  return finish(s,`${ui.r} af ${Q.length} rigtige`);
+ }
+ const q=Q[ui.g];
+ return`${head(s,`${esc(L.topic_da)}`)}${dots(Q.length,ui.g)}
+ <div class="panel"><p class="kick">Regel · Rule${L.fromMistakes?' · from your mistakes':''}</p><p style="margin-top:4px" lang="da"><b>${esc(L.rule_da)}</b></p><p class="en" style="margin-top:4px">${esc(L.rule_en)}</p></div>
  <h2 style="font-size:24px">Vælg den rigtige sætning<span class="en" style="display:block;font:400 14px Inter,sans-serif;color:inherit;opacity:.85">Pick the correct sentence</span></h2>
- <div class="opts">${q[0].map((o,k)=>{const cl=ui.a==null?'':k===q[1]?'ok':k===ui.a?'no':'';return`<button class="opt ${cl}" data-a="gq:${k}" ${ui.a!=null?'disabled':''} lang="da">${o}</button>`}).join('')}</div>
- ${ui.a!=null?`<div class="expl" role="status">${ui.a===q[1]?'<b>Rigtigt!</b> ':'<b>Ikke helt.</b> '}${q[2]}</div>${ctaBtn(ui.g+1<GQ.length?'Næste':'Se resultat',ui.g+1<GQ.length?`Next · ${ui.g+2} of ${GQ.length}`:'See result','gnext')}`:''}`},
+ <div class="opts">${q.options.map((o,k)=>{const cl=ui.a==null?'':k===q.answer?'ok':k===ui.a?'no':'';return`<button class="opt ${cl}" data-a="gq:${k}" ${ui.a!=null?'disabled':''} lang="da">${esc(o)}</button>`}).join('')}</div>
+ ${ui.a!=null?`<div class="expl" role="status">${ui.a===q.answer?'<b>Rigtigt!</b> ':'<b>Ikke helt.</b> '}${esc(q.explanation)}</div>${ctaBtn(ui.g+1<Q.length?'Næste':'Se resultat',ui.g+1<Q.length?`Next · ${ui.g+2} of ${Q.length}`:'See result','gnext')}`:''}`},
 
-// Speaking: talk for 2 minutes on a topic, with a timer
+// Speaking (step 7). Two modes:
+//  - Monolog: talk for 2 minutes on a topic; the phone writes what you say; the AI gives feedback.
+//  - Samtale: a role-play conversation (job interview, client meeting…); the AI answers out loud.
 tale(){
- const s=S[4];if(ui.t==null)ui={t:120,run:0,r:null};
- const off=565.5*(1-ui.t/120),mm=Math.floor(ui.t/60),ss=String(ui.t%60).padStart(2,'0');
- return`${head(s,'Mundtlig argumentation')}
- <div class="panel"><p class="kick">Emne · Topic</p><h2 style="font-size:24px;line-height:1.15;margin-top:4px" lang="da">Bør det være en ret at arbejde hjemmefra?</h2><p class="en" style="margin-top:6px">Should working from home be a right? Talk for 2 minutes, out loud.</p></div>
+ const s=S[4];if(ui.mode==null)ui={mode:'mono',t:120,run:0,said:'',ti:(dayNumber()+5)%TOPICS.length};
+ const tabs=`<div class="row2"><button class="${ui.mode==='mono'?'know':'again'}" data-a="tmode:mono">🎤 Monolog</button><button class="${ui.mode==='chat'?'know':'again'}" data-a="tmode:chat">💬 Samtale</button></div>`;
+ const mic=(id)=>`<button class="ghost" data-a="mic:${id}">${ui.rec?'⏹ Stop':'🎙️ Tal · Speak'}</button>`;
+ const micHelp=`<p class="note">${ui.micmsg||'Tap 🎙️ and speak Danish. If it doesn\'t work, tap the text box and use the 🎤 key on your keyboard.'}</p>`;
+
+ if(ui.mode==='chat'){
+  if(!ui.scen)return`${head(s,'Samtale · Conversation')}${tabs}
+   <h2 style="font-size:24px">Vælg en situation<span class="en" style="display:block;font:400 14px Inter,sans-serif;color:inherit;opacity:.85">Choose a situation. The AI plays the other person and speaks out loud.</span></h2>
+   <div class="opts">${SCEN.map(c=>`<button class="opt" data-a="scen:${c[0]}"><b>${c[1]}</b><br><span class="en">${c[2]}</span></button>`).join('')}</div>`;
+  const sc=SCEN.find(c=>c[0]===ui.scen),mine=ui.hist.filter(h=>h.role==='me').length;
+  return`${head(s,esc(sc[1]))}${tabs}
+  <div class="opts">${ui.hist.map(h=>h.role==='ai'
+   ?`<div class="panel" style="padding:14px 16px"><p lang="da">${esc(h.text)}</p><button class="ghost" data-a="say:${ui.hist.indexOf(h)}" style="margin-top:8px;min-height:40px;padding:6px 12px">🔊</button></div>`
+   :`<div class="expl" style="margin-left:24px"><p lang="da">${esc(h.text)}</p>${h.fix?`<p style="margin-top:6px;font-size:14px">✏️ <b lang="da">${esc(h.fix)}</b><br><span class="en">${esc(h.fix_en)}</span></p>`:''}</div>`).join('')}</div>
+  ${ui.busy?`<p class="note">…</p>`:''}${ui.err?errBox(ui.err):''}
+  <div class="panel" style="display:grid;gap:8px"><textarea id="said" class="search" lang="da" rows="3" placeholder="Dit svar… · Your answer…" style="resize:vertical">${esc(ui.said)}</textarea>
+   <div class="row2">${mic('said')}<button class="know" data-a="send" ${ui.busy?'disabled':''}>Send</button></div></div>
+  ${micHelp}
+  ${ctaBtn('Afslut tale',mine>=3?'Finish · +15 min':`Answer ${3-mine} more time${3-mine>1?'s':''} to finish`,'fin:tale',mine<3)}
+  <button class="ghost" data-a="scen:">Ny situation · New situation</button>`;
+ }
+
+ const t=TOPICS[ui.ti],off=565.5*(1-ui.t/120),mm=Math.floor(ui.t/60),ss=String(ui.t%60).padStart(2,'0'),r=ui.res;
+ if(r&&r.ok)return`${head(s,'Feedback')}
+  <div class="panel"><p class="kick">Feedback</p><p style="margin-top:4px">${esc(r.feedback_en)}</p></div>
+  <div class="panel"><p class="kick">Sådan ville en dansker sige det · How a Dane would say it</p><p style="margin-top:6px" lang="da">${esc(r.better_version)}</p><button class="ghost" data-a="saybetter" style="margin-top:10px">🔊 Lyt · Listen</button></div>
+  ${mistakesHTML(r.mistakes)}
+  <div><p class="kick" style="color:inherit;margin-bottom:8px">Brug næste gang · Use next time</p><div class="chips">${r.phrases.map(p=>`<span><b lang="da">${esc(p.phrase)}</b> · ${esc(p.meaning_en)}</span>`).join('')}</div></div>
+  ${ctaBtn('Afslut tale','Finish · +15 min','fin:tale')}
+  <button class="ghost" data-a="tagain">Prøv igen · Try again</button>`;
+ return`${head(s,'Monolog')}${tabs}
+ <div class="panel"><p class="kick">Emne · Topic</p><h2 style="font-size:24px;line-height:1.15;margin-top:4px" lang="da">${t[0]}</h2><p class="en" style="margin-top:6px">${t[1]} Talk for 2 minutes, out loud.</p>
+  <button class="ghost" data-a="ttopic" style="margin-top:12px">Andet emne · Other topic</button></div>
  <div class="ring" role="timer" aria-label="${mm}:${ss} tilbage"><svg viewBox="0 0 200 200"><circle class="tr" cx="100" cy="100" r="90"/><circle class="pr" cx="100" cy="100" r="90" stroke-dasharray="565.5" stroke-dashoffset="${off}"/></svg><b id="clk">${mm}:${ss}</b></div>
- <div class="row2"><button class="know" data-a="tgo">${ui.run?'Pause':ui.t<120?'Fortsæt · Resume':'Start · Begin'}</button><button class="again" data-a="trs">Forfra · Restart</button></div>
+ <div class="row2"><button class="know" data-a="tgo">${ui.run?'Pause':ui.t<120?'Fortsæt · Resume':'Start ⏱'}</button><button class="again" data-a="trs">Forfra · Restart</button></div>
  <div><p class="kick" style="color:inherit;margin-bottom:8px">Nyttige vendinger · Useful phrases</p><div class="chips" lang="da">${PH.map(p=>`<span>${p}</span>`).join('')}</div></div>
- ${ui.t<120||ui.run||ui.r!=null?`<div class="panel"><h3 style="font-size:19px;margin-bottom:10px">Hvordan gik det? · How did it go?</h3><div class="opts">${['Flydende · Fluent','Okay, lidt pauser · Some pauses','Svært · Hard'].map((o,k)=>`<button class="opt ${ui.r===k?'ok':''}" data-a="rate:${k}">${o}</button>`).join('')}</div></div>`:''}
- ${ctaBtn('Afslut tale','Finish · +15 min','fin:tale',ui.r==null)}`},
+ <div class="panel" style="display:grid;gap:8px"><p class="kick">Det du sagde · What you said</p>
+  <textarea id="said" class="search" lang="da" rows="6" placeholder="Tryk 🎙️ og tal… · Tap 🎙️ and speak…" style="resize:vertical">${esc(ui.said)}</textarea>
+  <div class="row2">${mic('said')}<button class="again" data-a="tclear">Slet · Clear</button></div></div>
+ ${micHelp}
+ ${r&&!r.ok?errBox(r.message):''}
+ ${ctaBtn(ui.busy?'Lytter… · Analysing…':'Få feedback',ui.busy?'10–30 seconds':'Get AI feedback','tfeedback',ui.busy||words(ui.said)<10)}`},
 
 // Writing: write about the topic of the day, then the AI corrects it (step 3)
 skriv(){
@@ -195,7 +289,7 @@ skriv(){
  if(r&&r.ok)return`${head(s,'Rettelse · Correction')}
  <div class="kpis"><div class="kpi c4"><b>${esc(r.level)}</b><span>dit niveau · your level</span></div><div class="kpi c1"><b>${r.mistakes.length}</b><span>rettelser · corrections</span></div></div>
  <div class="panel"><p class="kick">Feedback</p><p style="margin-top:4px">${esc(r.feedback_en)}</p></div>
- ${r.mistakes.map((m,k)=>`<div class="panel"><p class="kick">${k+1} · ${esc(m.type)}</p><p style="margin-top:6px" lang="da"><s style="color:var(--no)">${esc(m.original)}</s> → <b style="color:var(--ok)">${esc(m.correction)}</b></p><p class="en" style="margin-top:6px">${esc(m.explanation_en)}</p><p style="margin-top:4px;font-size:14px" lang="da">📌 ${esc(m.rule_da)}</p></div>`).join('')}
+ ${mistakesHTML(r.mistakes)}
  <div class="panel"><p class="kick">Rettet tekst · Corrected text</p><p style="margin-top:6px;white-space:pre-wrap" lang="da">${esc(r.corrected_text)}</p></div>
  <div><p class="kick" style="color:inherit;margin-bottom:8px">C1-udtryk til næste gang · C1 phrases for next time</p><div class="opts">${r.better_phrases.map(p=>`<div class="expl"><b lang="da">${esc(p.phrase)}</b> · ${esc(p.meaning_en)}<br><span lang="da" style="font-size:14px">${esc(p.example_da)}</span></div>`).join('')}</div></div>
  <p class="note">Model: ${esc(r.model)} · Saved in your Google Sheet</p>
@@ -234,20 +328,31 @@ words(){
  <input class="search" id="srch" type="search" placeholder="Søg · Search" value="${ui.s||''}" aria-label="Søg i mine ord · Search my words">
  <ul class="wl">${L.length?L.map(v=>`<li><span><b lang="da">${esc(v.w)}</b><span>${esc(v.en)}</span></span><em>${esc(String(v.cls).split(' ·')[0])}</em></li>`).join(''):'<li><span>Ingen ord endnu · No words yet</span></li>'}</ul>`},
 
-// Progress: streak, minutes, week chart, minutes per skill (sample history for now)
+// Progress (step 8): your real history on this device: streak, minutes per day and per skill.
 stats(){
- const m=mins(),d=new Date().getDay(),wd=['M','T','O','T','F','L','S'],ix=(d+6)%7;
- const sample=[45,30,45,0,45,40,30];const wk=sample.map((v,j)=>j===ix?m:j>ix?0:v);
- const tot={ord:120,lyt:110,gram:100,tale:150};
- return`<div class="top"><span>Fremskridt</span><span class="pill">Trin 4 · Step 4</span></div>
- <div class="kpis"><div class="kpi c4"><b>4</b><span>dage i træk · day streak</span></div><div class="kpi c1"><b>${m}</b><span>min i dag · today</span></div><div class="kpi c3"><b>${st.mine.length}</b><span>gemte ord · saved words</span></div><div class="kpi c2"><b>6t 20m</b><span>denne måned · this month</span></div></div>
- <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Denne uge · This week</h2><div class="week">${wk.map((v,j)=>`<div class="${j===ix?'today':''}"><span>${v||''}</span><i style="height:${v/45*100}%"></i><span>${wd[j]}</span></div>`).join('')}</div></div>
- <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Minutter pr. færdighed · By skill</h2><div class="skills">${S.filter(s=>!s.soon).map(s=>`<div><span>${s.da}</span><s><i style="width:${tot[s.id]/150*100}%"></i></s><em>${tot[s.id]}</em></div>`).join('')}</div></div>
+ const m=mins(),d=new Date(),ix=(d.getDay()+6)%7,wd=['M','T','O','T','F','L','S'];
+ const key=x=>`${x.getFullYear()}-${x.getMonth()+1}-${x.getDate()}`;
+ const wk=wd.map((_,j)=>{const x=new Date(d);x.setDate(d.getDate()-ix+j);return st.hist[key(x)]||0});
+ const prefix=`${d.getFullYear()}-${d.getMonth()+1}-`,month=Object.keys(st.hist).filter(k=>k.startsWith(prefix)).reduce((a,k)=>a+st.hist[k],0);
+ const maxSkill=Math.max(15,...S.map(s=>st.tot[s.id]||0));
+ return`<div class="top"><span>Fremskridt</span><span class="pill">🔥 ${streak()} ${streak()===1?'dag':'dage'}</span></div>
+ <div class="kpis"><div class="kpi c4"><b>${streak()}</b><span>dage i træk · day streak</span></div><div class="kpi c1"><b>${m}</b><span>min i dag · today</span></div><div class="kpi c3"><b>${st.mine.length}</b><span>gemte ord · saved words</span></div><div class="kpi c2"><b>${Math.floor(month/60)}t ${month%60}m</b><span>denne måned · this month</span></div></div>
+ <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Denne uge · This week</h2><div class="week">${wk.map((v,j)=>`<div class="${j===ix?'today':''}"><span>${v||''}</span><i style="height:${Math.min(v,45)/45*100}%"></i><span>${wd[j]}</span></div>`).join('')}</div></div>
+ <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Minutter pr. færdighed · By skill</h2><div class="skills">${S.map(s=>`<div><span>${s.da}</span><s><i style="width:${(st.tot[s.id]||0)/maxSkill*100}%"></i></s><em>${st.tot[s.id]||0}</em></div>`).join('')}</div></div>
  <button class="cta" data-a="go:setup"><span>AI-forbindelse<small>${cfg.url?'AI connection · connected':'AI connection · not set up yet'}</small></span><i>${svg('play',18)}</i></button>
- <p class="note">Sample history, except today’s minutes.</p>`}};
+ <p class="note">Saved on this device. Your texts, mistakes and words are also in your Google Sheet.</p>`}};
+
+// Days in a row with practice (today counts once you finish one skill)
+function streak(){
+ let n=0;const x=new Date();const key=y=>`${y.getFullYear()}-${y.getMonth()+1}-${y.getDate()}`;
+ if(!st.hist[key(x)])x.setDate(x.getDate()-1);
+ while(st.hist[key(x)]){n++;x.setDate(x.getDate()-1)}
+ return n;
+}
 
 // "Well done" screen after finishing a skill
 function finish(s,extra){
+ if(!st.done[s.id]){st.hist[st.day]=(st.hist[st.day]||0)+s.m;st.tot[s.id]=(st.tot[s.id]||0)+s.m}   // count minutes once
  st.done[s.id]=true;save();const n=nextS();
  return`<div class="win"><span class="check">${svg('tick',56,3)}</span><h1>Godt klaret!</h1><p class="en" style="color:inherit;font-size:16px">${s.en} done · +${s.m} min${extra?' · '+extra:''}</p><p style="font:700 20px 'Space Grotesk',sans-serif">${45-mins()} min tilbage i dag</p></div>
  ${n?ctaBtn(`Videre til ${n.da}`,`Next: ${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Se dit fremskridt','See your progress','go:stats')}
@@ -256,7 +361,16 @@ function finish(s,extra){
 // ---------- 7. Showing a screen ----------
 // The part after "#" in the address (#home, #ord, #stats…) says which screen to show.
 let tm=null;
-function stopAll(){clearInterval(tm);tm=null;try{speechSynthesis.cancel()}catch(e){}}   // stop timer and voice
+function stopAll(){clearInterval(tm);tm=null;stopListening();try{speechSynthesis.cancel()}catch(e){}}   // stop timer, microphone and voice
+// Sends the conversation so far to the AI; its answer is added and read aloud.
+function chatSend(){
+ callAI('chat',{scenario:ui.scen,history:ui.hist.map(h=>({role:h.role,text:h.text}))}).then(r=>{
+  ui.busy=0;
+  if(r.ok){const last=ui.hist.filter(h=>h.role==='me').pop();if(last&&r.fix){last.fix=r.fix;last.fix_en=r.fix_en}
+   ui.hist.push({role:'ai',text:r.reply});if(location.hash==='#tale')speak(r.reply)}
+  else ui.err=r.message;
+  if(location.hash==='#tale'){render();window.scrollTo(0,document.body.scrollHeight)}});
+}
 function render(){
  const r=location.hash.slice(1);const k=V_[r]?r:'home';
  const sess=!['home','words','stats'].includes(k);   // during an exercise, hide the tab bar
@@ -274,6 +388,7 @@ app.addEventListener('input',e=>{
   st.draft=e.target.value;save();const n=st.draft.trim()?st.draft.trim().split(/\s+/).length:0;
   document.getElementById('wc').textContent=n+' ord · words '+(n>=150?'✓':'(mål · goal 150–250)');
   const c=document.querySelector('[data-a="correct"]');if(c&&!ui.busy)c.disabled=n<20;return}
+ if(e.target.id==='said'){ui.said=e.target.value;const c=document.querySelector('[data-a="tfeedback"]');if(c&&!ui.busy)c.disabled=words(ui.said)<10;return}
  if(e.target.id==='srch'){ui.s=e.target.value;const p=e.target.selectionStart;render();const n=document.getElementById('srch');n.focus();n.setSelectionRange(p,p)}});
 // Every button has a data-a="action" label; this decides what each action does
 app.addEventListener('click',e=>{
@@ -290,18 +405,39 @@ app.addEventListener('click',e=>{
  if(a==='tx'){e.preventDefault();ui.tx=!ui.tx;return render()}
  if(a==='play'){   // read the listening text aloud with the phone's Danish voice
   if(ui.p){stopAll();ui.p=0;return render()}
-  try{const u=new SpeechSynthesisUtterance(TXT);u.lang='da-DK';u.rate=.95;const dv=speechSynthesis.getVoices().find(v=>/^da/i.test(v.lang));if(dv)u.voice=dv;
-   u.onend=()=>{ui.p=0;if(location.hash==='#lyt')render()};speechSynthesis.cancel();speechSynthesis.speak(u);ui.p=1;ui.msg=dv?'Afspiller · Playing':'Ingen dansk stemme fundet: læs teksten · No Danish voice found, read the transcript'}
-  catch(err){ui.msg='Lyd virker ikke her: læs teksten · Audio unavailable here, read the transcript';ui.tx=1}
+  const ok=speak(ui.L.text,ui.slow?.75:.95,()=>{ui.p=0;if(location.hash==='#lyt')render()});
+  ui.p=1;ui.msg=ok?'Afspiller · Playing':'Ingen dansk stemme fundet: læs teksten · No Danish voice found, read the transcript';if(!ok)ui.tx=1;
   return render()}
- if(a==='gq'){ui.a=+x;if(ui.a===GQ[ui.g][1])ui.r++;return render()}
+ if(a==='slow'){ui.slow=!ui.slow;stopAll();ui.p=0;return render()}
+ if(a==='lytretry'){ui={};return render()}
+ if(a==='lytsample'){ui={sample:1};return render()}
+ if(a==='gq'){ui.a=+x;if(ui.a===ui.L.questions[ui.g].answer)ui.r++;return render()}
+ if(a==='gramretry'){ui={};return render()}
+ if(a==='gramsample'){ui={sample:1};return render()}
  if(a==='gnext'){ui.g++;ui.a=null;return render()}
  if(a==='tgo'){   // start / pause the 2-minute speaking timer
   if(ui.run){clearInterval(tm);tm=null;ui.run=0;return render()}
   if(ui.t===0)ui.t=120;ui.run=1;tm=setInterval(()=>{ui.t--;if(ui.t<=0){ui.t=0;ui.run=0;clearInterval(tm);tm=null;render();return}
    const c=document.querySelector('.ring .pr'),k=document.getElementById('clk');if(c){c.style.strokeDashoffset=565.5*(1-ui.t/120);k.textContent=`${Math.floor(ui.t/60)}:${String(ui.t%60).padStart(2,'0')}`}},1000);return render()}
  if(a==='trs'){clearInterval(tm);tm=null;ui.t=120;ui.run=0;return render()}
- if(a==='rate'){ui.r=+x;return render()}
+ if(a==='tmode'){stopListening();stopAll();ui.mode=x;ui.err=null;return render()}
+ if(a==='ttopic'){ui.ti=(ui.ti+1)%TOPICS.length;return render()}
+ if(a==='tclear'){ui.said='';return render()}
+ if(a==='tagain'){ui.res=null;ui.said='';ui.t=120;return render()}
+ if(a==='saybetter'){speak(ui.res.better_version);return}
+ if(a==='mic'){   // start / stop the phone listening to you
+  if(ui.rec){stopListening();return}
+  const ok=startListening(x,()=>{ui.rec=0;ui.micmsg=null;if(location.hash==='#tale')render()});
+  ui.rec=ok?1:0;ui.micmsg=ok?'Lytter… tal dansk · Listening… speak Danish':'Your phone can\'t listen here. Tap the text box and use the 🎤 key on your keyboard.';
+  return render()}
+ if(a==='tfeedback'){   // send what you said to the AI for feedback
+  stopListening();ui.busy=1;ui.res=null;render();
+  callAI('speaking',{text:ui.said,topic:TOPICS[ui.ti][0]}).then(res=>{ui.busy=0;ui.res=res;if(location.hash==='#tale'){render();window.scrollTo(0,0)}});return}
+ if(a==='scen'){   // choose a role-play (empty = back to the list)
+  stopAll();ui.scen=x||null;ui.hist=[];ui.said='';ui.err=null;if(!x)return render();
+  ui.busy=1;render();chatSend();return}
+ if(a==='send'){stopListening();if(!words(ui.said))return;ui.hist.push({role:'me',text:ui.said.trim()});ui.said='';ui.busy=1;ui.err=null;render();chatSend();return}
+ if(a==='say'){speak(ui.hist[+x].text);return}
  if(a==='topic'){ui.ti=(ui.ti+1)%TOPICS.length;return render()}
  if(a==='rewrite'){ui.res=null;return render()}
  if(a==='correct'){   // send the text to the AI for correction

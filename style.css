@@ -90,6 +90,7 @@ nav[hidden]{display:none}   /* hide the tab bar during an exercise */
 .face .hint{font-size:13px;opacity:.8}
 .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .row2 button{min-height:56px;border-radius:18px;border:0;font-weight:600;font-size:16px}
+.row2 .ghost{border:2px solid var(--ink)}   /* keep the outline on outlined buttons */
 .again{background:var(--t3);color:var(--tink)}.know{background:var(--btn);color:var(--onbtn)}
 .save{width:48px;height:48px;border-radius:14px;border:0;background:#4A1A35;color:var(--hot);display:grid;place-content:center}
 .save[aria-pressed=true]{background:var(--hot);color:var(--plum)}

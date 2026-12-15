@@ -56,6 +56,11 @@ function handleRequest(request) {
   if (request.action === 'correct') return correctText(request.text, request.topic);
   if (request.action === 'deck') return getDeck();
   if (request.action === 'review') return reviewWord(request.id, request.known);
+  if (request.action === 'grammar') return makeGrammarLesson();
+  if (request.action === 'listening') return makeListening();
+  if (request.action === 'speaking') return speakingFeedback(request.text, request.topic);
+  if (request.action === 'chat') return chatTurn(request.scenario, request.history);
+  if (request.action === 'grammarResult') return saveGrammarResult(request.topic, request.score, request.total);
   return { ok: false, message: 'Unknown action: ' + request.action };
 }
 
@@ -276,6 +281,203 @@ function reviewWord(id, known) {
 }
 
 // ---------------------------------------------------------------------------
+// 2d. Step 5 – Grammar: a short lesson + exercises built from your own mistakes.
+// ---------------------------------------------------------------------------
+const GRAMMAR_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    topic_da: { type: 'STRING', description: 'Short title in Danish, e.g. "Præpositioner: i, på, med".' },
+    topic_en: { type: 'STRING' },
+    rule_da: { type: 'STRING', description: 'The rule in 1-2 simple Danish sentences.' },
+    rule_en: { type: 'STRING', description: 'The same rule explained simply in English.' },
+    questions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          options: { type: 'ARRAY', items: { type: 'STRING' }, description: '2 or 3 full Danish sentences; exactly one is correct.' },
+          answer: { type: 'INTEGER', description: 'Index (from 0) of the correct sentence.' },
+          explanation: { type: 'STRING', description: 'Why, in one Danish sentence followed by one English sentence.' },
+        },
+        required: ['options', 'answer', 'explanation'],
+      },
+    },
+  },
+  required: ['topic_da', 'topic_en', 'rule_da', 'rule_en', 'questions'],
+};
+
+/** Builds today's grammar lesson from the most frequent recent mistakes. */
+function makeGrammarLesson() {
+  const sheet = getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)']);
+  const rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues() : [];
+  const recent = rows.slice(-40).filter(r => r[1] !== 'spelling' && r[1] !== 'punctuation')
+    .map(r => '- [' + r[1] + '] "' + r[2] + '" → "' + r[3] + '" (' + r[5] + ')');
+
+  const instructions = [
+    'Du er en dansklærer for en voksen fransktalende kvinde, som vil fra B2 til C1.',
+    'Hun søger job inden for marketing, CRM og projektledelse.',
+    'Lav en kort grammatiklektion med 6 opgaver: vælg den korrekte sætning blandt 2-3 sætninger.',
+    'De forkerte sætninger skal indeholde typiske fejl, som hun selv laver. Halvdelen af sætningerne skal handle om arbejdslivet (møder, e-mails, kampagner, kunder, projekter), resten om hverdagen.',
+    'Placér det rigtige svar tilfældigt (ikke altid først).',
+  ].join(' ');
+  const question = recent.length
+    ? 'Her er hendes seneste fejl. Vælg det grammatiske emne, der går igen oftest, og træn det:\n' + recent.join('\n')
+    : 'Hun har ingen registrerede fejl endnu. Vælg et typisk B2→C1-emne (fx ordstilling i ledsætninger, præpositioner, førnutid/datid, bestemt/ubestemt form).';
+
+  const answer = askGemini(instructions, question, GRAMMAR_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) return answer;
+  let lesson;
+  try { lesson = JSON.parse(answer.text); } catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
+  // Keep only well-formed questions (2-3 options, a valid answer number).
+  lesson.questions = (lesson.questions || []).filter(q => Array.isArray(q.options) && q.options.length >= 2 && q.answer >= 0 && q.answer < q.options.length);
+  if (!lesson.questions.length) return { ok: false, message: 'The AI made no usable exercises. Please try again.' };
+  logRequest('grammar', answer.model + ' · ' + lesson.topic_da + ' · from ' + recent.length + ' mistakes');
+  lesson.ok = true;
+  lesson.fromMistakes = recent.length;
+  lesson.model = answer.model;
+  return lesson;
+}
+
+/** Saves the score of a grammar lesson in the "Grammar" tab. */
+function saveGrammarResult(topic, score, total) {
+  getOrCreateSheet('Grammar', ['Date', 'Topic', 'Score', 'Total']).appendRow([new Date(), String(topic || ''), Number(score) || 0, Number(total) || 0]);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// 2e. Step 6 – Listening: a short news-style text + questions (read aloud by the phone).
+// ---------------------------------------------------------------------------
+const LISTENING_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    title: { type: 'STRING' },
+    kind: { type: 'STRING', enum: ['business', 'daily'] },
+    text: { type: 'STRING', description: '150-200 words of natural spoken Danish, C1 level, like a radio news item or podcast.' },
+    questions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          q_da: { type: 'STRING' },
+          q_en: { type: 'STRING' },
+          options: { type: 'ARRAY', items: { type: 'STRING' }, description: '3 short Danish answers, one correct.' },
+          answer: { type: 'INTEGER', description: 'Index (from 0) of the correct answer.' },
+        },
+        required: ['q_da', 'q_en', 'options', 'answer'],
+      },
+    },
+    words: {
+      type: 'ARRAY', description: '3 useful C1 words from the text.',
+      items: { type: 'OBJECT', properties: { word: { type: 'STRING' }, english: { type: 'STRING' } }, required: ['word', 'english'] },
+    },
+  },
+  required: ['title', 'kind', 'text', 'questions', 'words'],
+};
+
+function makeListening() {
+  const kind = Math.random() < 0.5 ? 'business' : 'daily';
+  const instructions = 'Du skriver korte lytteøvelser på dansk C1-niveau til en voksen, der søger job i marketing, CRM og projektledelse. Skriv naturligt talt dansk, som i P1 eller en podcast.';
+  const question = (kind === 'business'
+    ? 'Skriv et kort nyhedsindslag om erhvervslivet (fx marketing, digitalisering, arbejdsmarkedet, ledelse, kundeservice i danske virksomheder).'
+    : 'Skriv et kort nyhedsindslag om hverdagen og samfundet i Danmark (fx bolig, transport, sundhed, kultur, klima).')
+    + ' Lav 4 forståelsesspørgsmål med 3 svarmuligheder; placér det rigtige svar tilfældigt.';
+  const answer = askGemini(instructions, question, LISTENING_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) return answer;
+  let lesson;
+  try { lesson = JSON.parse(answer.text); } catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
+  lesson.questions = (lesson.questions || []).filter(q => Array.isArray(q.options) && q.answer >= 0 && q.answer < q.options.length);
+  if (!lesson.text || !lesson.questions.length) return { ok: false, message: 'The AI made no usable exercise. Please try again.' };
+  logRequest('listening', answer.model + ' · ' + lesson.title);
+  lesson.ok = true;
+  lesson.model = answer.model;
+  return lesson;
+}
+
+// ---------------------------------------------------------------------------
+// 2f. Step 7 – Speaking: feedback on what you said, and role-play conversations.
+// ---------------------------------------------------------------------------
+const SPEAKING_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    feedback_en: { type: 'STRING', description: '2-3 encouraging sentences in English: what went well, one thing to improve.' },
+    better_version: { type: 'STRING', description: 'How a native speaker would say the same thing, natural spoken Danish, C1.' },
+    mistakes: CORRECTION_SCHEMA.properties.mistakes,
+    phrases: {
+      type: 'ARRAY', description: '3 spoken C1 expressions or connectors she could use next time.',
+      items: { type: 'OBJECT', properties: { phrase: { type: 'STRING' }, meaning_en: { type: 'STRING' } }, required: ['phrase', 'meaning_en'] },
+    },
+  },
+  required: ['feedback_en', 'better_version', 'mistakes', 'phrases'],
+};
+
+/** Feedback on a spoken answer (the text comes from the phone's speech-to-text or dictation). */
+function speakingFeedback(text, topic) {
+  text = String(text || '').trim();
+  if (text.split(/\s+/).length < 10) return { ok: false, message: 'Say or type at least 10 words first. · Sig mindst 10 ord.' };
+  const instructions = [
+    'Du er en venlig dansklærer. Teksten er en automatisk transskription af mundtlig dansk fra en voksen på B2-niveau, der vil nå C1.',
+    'Ignorér manglende tegnsætning og små transskriptionsfejl. Fokusér på grammatik, ordstilling, ordvalg og naturlige mundtlige vendinger.',
+    '"original" skal være kopieret præcist fra teksten.',
+  ].join(' ');
+  const answer = askGemini(instructions, 'Emne: ' + (topic || '(frit)') + '\n\nHun sagde:\n' + text, SPEAKING_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) return answer;
+  let result;
+  try { result = JSON.parse(answer.text); } catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
+  result.mistakes = result.mistakes || [];
+  result.phrases = result.phrases || [];
+  const mistakesSheet = getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)']);
+  result.mistakes.forEach(m => mistakesSheet.appendRow([new Date(), m.type, m.original, m.correction, m.explanation_en, m.rule_da]));
+  addWords(result.phrases.map(p => ({ word: p.phrase, wordclass: 'udtryk', english: p.meaning_en, example_da: '', example_en: '', topic: 'writing' })), 'speaking');
+  logRequest('speaking', answer.model + ' · ' + result.mistakes.length + ' mistakes');
+  result.ok = true;
+  result.model = answer.model;
+  return result;
+}
+
+// The role-play scenarios (the app shows the same list).
+const SCENARIOS = {
+  interview: 'Du er HR-chef i en dansk virksomhed og holder en jobsamtale med Grace til en stilling som marketing- og CRM-koordinator. Stil ét spørgsmål ad gangen.',
+  client: 'Du er en kunde i en dansk virksomhed. Grace er projektleder og holder et møde med dig om en ny kampagne, der er forsinket. Vær venlig men krævende.',
+  colleague: 'Du er en dansk kollega, der småsnakker med Grace ved kaffemaskinen om weekenden, nyheder og arbejdet.',
+  manager: 'Du er Graces nye leder. I holder en 1:1-samtale om hendes mål, opgaver og trivsel de første måneder.',
+};
+const CHAT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    reply: { type: 'STRING', description: 'Your next line in the role-play, natural spoken Danish, 1-3 sentences, ending so she can answer.' },
+    fix: { type: 'STRING', description: 'If her last message had a real mistake: the corrected sentence. Otherwise an empty string.' },
+    fix_en: { type: 'STRING', description: 'Very short English explanation of the fix, or empty.' },
+  },
+  required: ['reply', 'fix', 'fix_en'],
+};
+
+/**
+ * One turn of a role-play conversation.
+ * @param {string} scenario One of the SCENARIOS keys.
+ * @param {Object[]} history [{role:'ai'|'me', text:'…'}, …] The conversation so far.
+ */
+function chatTurn(scenario, history) {
+  const role = SCENARIOS[scenario];
+  if (!role) return { ok: false, message: 'Unknown scenario.' };
+  history = (Array.isArray(history) ? history : []).slice(-20);
+  const instructions = role + ' Tal altid dansk på et naturligt C1-niveau, men hold det kort. Bliv i rollen. Hvis hendes sidste besked har en reel fejl, så giv rettelsen i "fix" (ellers tom tekst).';
+  const transcript = history.length
+    ? history.map(h => (h.role === 'me' ? 'Grace: ' : 'Dig: ') + String(h.text || '').slice(0, 1000)).join('\n')
+    : '(Samtalen er ikke startet. Start den med en naturlig første replik.)';
+  const answer = askGemini(instructions, transcript, CHAT_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) return answer;
+  let result;
+  try { result = JSON.parse(answer.text); } catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
+  if (result.fix) {
+    const last = history.filter(h => h.role === 'me').pop();
+    getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)'])
+      .appendRow([new Date(), 'conversation', last ? last.text : '', result.fix, result.fix_en, '']);
+  }
+  result.ok = true;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // 3. Talking to Gemini (reused by every later step).
 // ---------------------------------------------------------------------------
 /**
@@ -477,4 +679,19 @@ function testDeck() {
   const deck = getDeck();
   console.log(deck.cards.length + ' cards today (' + deck.total + ' words in total). ' + (deck.note || ''));
   deck.cards.slice(0, 5).forEach(c => console.log('[' + c.topic + '] ' + c.w + ' = ' + c.en));
+}
+
+/** Builds a grammar lesson from your mistakes. Look at the result in the "Execution log". */
+function testGrammar() {
+  console.log(JSON.stringify(makeGrammarLesson(), null, 2));
+}
+
+/** Makes one listening exercise. Look at the result in the "Execution log". */
+function testListening() {
+  console.log(JSON.stringify(makeListening(), null, 2));
+}
+
+/** Starts a job-interview role-play. Look at the result in the "Execution log". */
+function testChat() {
+  console.log(JSON.stringify(chatTurn('interview', []), null, 2));
 }
