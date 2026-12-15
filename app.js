@@ -99,9 +99,14 @@ const saveCfg=()=>{try{localStorage.setItem('dc1cfg',JSON.stringify(cfg))}catch(
 async function callAI(action,data){
  if(!cfg.url)return{ok:false,message:'Add your backend link first · Tilføj først dit backend-link'};
  try{
-  const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify(Object.assign({action:action,code:cfg.code},data||{}))});
+  // Stop waiting after 60 seconds, so a busy Google never leaves you on a loading screen.
+  const ctl=window.AbortController?new AbortController():null,tmo=setTimeout(()=>ctl&&ctl.abort(),60000);
+  const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify(Object.assign({action:action,code:cfg.code},data||{})),signal:ctl?ctl.signal:undefined});
+  clearTimeout(tmo);
   return await r.json();
- }catch(err){return{ok:false,message:'Could not reach the backend. Check the link and your internet. · Ingen forbindelse.'}}
+ }catch(err){
+  if(err&&err.name==='AbortError')return{ok:false,message:'The AI took more than 60 seconds. Google is probably busy: try again in a minute. · AI\'en svarede ikke.'};
+  return{ok:false,message:'Could not reach the backend. Check the link and your internet. · Ingen forbindelse.'}}
 }
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));   // show text safely
 
