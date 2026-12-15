@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!--
+  Dansk C1 – the page itself.
+  Design: Grace's "Pink blocks" prototype.
+  This file is almost empty on purpose: app.js draws each screen inside <main id="app">.
+-->
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <!-- Makes the page fit the phone's screen width instead of looking zoomed out -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dansk C1</title>
+
+  <!-- "Add to home screen" settings: app name, icon and colours (see manifest.json) -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#FF4F9A" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1A0812" media="(prefers-color-scheme: dark)">
+  <!-- iPhone needs these extra lines to show a real icon and open full screen -->
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Dansk C1">
+  <link rel="icon" href="icons/icon-192.png">
+
+  <!-- Fonts from Google Fonts (free): Space Grotesk for titles, Inter for normal text -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Each screen (home, flashcards, listening…) is drawn here by app.js -->
+  <main id="app"><p>Dansk C1 indlæses · loading…</p></main>
+
+  <!-- Tab bar at the bottom: Today, My words, Progress. Hidden during an exercise. -->
+  <nav id="nav" hidden><div>
+    <a href="#home" data-t="home"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/></svg>I dag</a>
+    <a href="#words" data-t="words"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Mine ord</a>
+    <a href="#stats" data-t="stats"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Fremskridt</a>
+  </div></nav>
+
+  <script src="app.js"></script>
+</body>
+</html>

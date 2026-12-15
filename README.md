@@ -1,0 +1,11 @@
+# Dansk C1
+
+A phone-first web app to go from Danish B2 to C1 in 45 minutes a day:
+vocabulary, listening, grammar, writing and speaking.
+
+- `index.html`: the page
+- `style.css`: the look (pink blocks design, light and dark mode)
+- `app.js`: the screens and what the buttons do
+- `manifest.json` + `icons/`: "Add to home screen" settings
+
+Step 1: all screens work with sample lessons. Later steps add fresh AI lessons (Gemini) through a Google Apps Script backend.

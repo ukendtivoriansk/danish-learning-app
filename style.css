@@ -1,0 +1,153 @@
+/*
+  Dansk C1 – the look of the app.
+  Taken from Grace's "Pink blocks" prototype.
+  Colours switch automatically between light mode and dark mode (light-dark()).
+*/
+
+/* ---------- Colours (light mode, dark mode) ---------- */
+:root{color-scheme:light dark;
+--bg:light-dark(#FF4F9A,#1A0812);--ink:light-dark(#2B0A1E,#FFE8F1);--plum:#2B0A1E;--hot:#FF8FBF;--cream:#FFE8F1;
+--t1:light-dark(#FFD1E3,#3A1328);--t2:light-dark(#FF8FBF,#5A1A3C);--t3:light-dark(#FFE8F1,#2B0E1F);
+--tink:light-dark(#2B0A1E,#FFE8F1);--tmut:light-dark(#5C2A44,#F0BFD3);
+--surf:light-dark(#FFFFFF,#2B0E1F);--btn:light-dark(#2B0A1E,#FF8FBF);--onbtn:light-dark(#FFE8F1,#2B0A1E);
+--ok:light-dark(#0F6B3E,#7BE0A8);--okbg:light-dark(#D9F5E5,#123A26);--no:light-dark(#A3123A,#FF9FB5);--nobg:light-dark(#FFE0E7,#4A1424)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+
+/* ---------- Page basics ---------- */
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#app{max-width:480px;margin:0 auto;min-height:100vh;padding:calc(20px + env(safe-area-inset-top)) 16px 112px;display:flex;flex-direction:column;gap:16px;animation:in .28s ease}
+#app.sess{padding-bottom:28px}
+@keyframes in{from{opacity:0;transform:translateY(10px)}}
+h1,h2,h3,.sg{font-family:'Space Grotesk',sans-serif;letter-spacing:-.01em;margin:0}
+p{margin:0}
+
+/* ---------- Home: top row, big minutes number, progress bar ---------- */
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;font:700 18px/1 'Space Grotesk',sans-serif;min-height:44px}
+.pill{font:600 13px/1 Inter,sans-serif;background:var(--plum);color:var(--cream);padding:8px 12px;border-radius:999px;white-space:nowrap}
+.big{display:flex;align-items:flex-end;gap:12px}
+.big b{font:700 clamp(88px,30vw,128px)/.85 'Space Grotesk',sans-serif;letter-spacing:-.05em}
+.big p{margin-bottom:6px;font:500 17px/1.25 'Space Grotesk',sans-serif}
+.big p span{display:block;font:400 14px/1.4 Inter,sans-serif;opacity:.85}
+.bar{height:12px;border-radius:6px;background:var(--t1);overflow:hidden;display:flex;gap:3px}
+.bar i{height:100%;background:var(--btn);transition:width .5s ease}
+
+/* ---------- Home: the skill tiles (2 columns) ---------- */
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tile{position:relative;border:0;border-radius:24px;padding:16px;min-height:148px;text-align:left;color:var(--tink);display:flex;flex-direction:column;justify-content:space-between;gap:12px;transition:transform .15s ease}
+.tile:active,.cta:active,.opt:active{transform:scale(.97)}
+.tile.w{grid-column:span 2;min-height:132px}
+.c1{background:var(--t1)}.c2{background:var(--t2)}.c3{background:var(--t3)}
+.c4{background:var(--plum);color:var(--cream)}.c4 .en{color:#F0BFD3}
+.ic{width:44px;height:44px;border-radius:14px;background:color-mix(in srgb,#fff 55%,transparent);display:grid;place-content:center;flex:none}
+.c4 .ic{background:#4A1A35;color:var(--hot)}
+.tile h2{font:700 24px/1.05 'Space Grotesk',sans-serif}
+.en{font-size:14px;color:var(--tmut)}
+.min{position:absolute;top:16px;right:16px;font:700 15px/1 'Space Grotesk',sans-serif}
+.tile.done h2{text-decoration:line-through}
+.tile.done .min{background:var(--plum);color:var(--cream);padding:6px 10px;border-radius:999px}
+.c4.done .min{background:var(--hot);color:var(--plum)}
+.lockt{background:repeating-linear-gradient(135deg,var(--t3) 0 10px,var(--t1) 10px 20px)}
+.tag{font-size:12px;font-weight:600;background:var(--plum);color:var(--cream);padding:5px 9px;border-radius:999px;display:inline-block;margin-bottom:6px}
+.c4 .tag{background:var(--hot);color:var(--plum)}
+
+/* ---------- Big dark button ("call to action") and small buttons ---------- */
+.cta{min-height:64px;border:0;border-radius:20px;background:var(--btn);color:var(--onbtn);font:700 19px/1.2 'Space Grotesk',sans-serif;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px 12px 22px;text-align:left;width:100%;transition:transform .15s ease,opacity .2s}
+.cta small{display:block;font:400 14px/1.3 Inter,sans-serif;opacity:.85}
+.cta i{width:44px;height:44px;border-radius:14px;background:var(--hot);color:var(--plum);display:grid;place-content:center;flex:none}
+.cta[disabled]{opacity:.45;cursor:default}
+.ghost{min-height:48px;border:2px solid var(--ink);background:none;border-radius:16px;font-weight:600;padding:10px 18px}
+.note{font-size:13px;opacity:.85;text-align:center}
+
+/* ---------- Tab bar at the bottom (I dag / Mine ord / Fremskridt) ---------- */
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom));pointer-events:none}
+nav div{pointer-events:auto;display:flex;gap:4px;background:var(--plum);padding:6px;border-radius:22px;width:100%;max-width:448px;box-shadow:0 10px 30px rgba(43,10,30,.3)}
+nav a{flex:1;min-height:52px;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#F0BFD3;text-decoration:none;font-size:12px;font-weight:600}
+nav a[aria-current]{background:var(--hot);color:var(--plum)}
+nav[hidden]{display:none}   /* hide the tab bar during an exercise */
+
+/* ---------- Exercise screens: header with back button, progress dots, panels ---------- */
+.shead{display:flex;align-items:center;gap:12px}
+.back{width:48px;height:48px;border-radius:16px;border:0;background:var(--surf);color:var(--tink);display:grid;place-content:center;flex:none}
+.shead h1{font-size:26px;line-height:1.05;flex:1}
+.shead h1 span{display:block;font:400 14px/1.3 Inter,sans-serif;opacity:.85}
+.dots{display:flex;gap:4px}.dots i{flex:1;height:6px;border-radius:3px;background:var(--t1)}.dots i.on{background:var(--btn)}
+.panel{background:var(--surf);color:var(--tink);border-radius:24px;padding:20px}
+.kick{font-size:13px;font-weight:600;color:var(--tmut)}
+
+/* ---------- Vocabulary: flashcard that flips ---------- */
+.card{perspective:1000px;min-height:300px;border:0;background:none;padding:0;text-align:left;width:100%}
+.inner{position:relative;width:100%;min-height:300px;transition:transform .5s cubic-bezier(.2,.8,.2,1);transform-style:preserve-3d}
+.card.flip .inner{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;border-radius:28px;padding:24px;display:flex;flex-direction:column;justify-content:space-between;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.front{background:var(--plum);color:var(--cream)}
+.back2{background:var(--t1);color:var(--tink);transform:rotateY(180deg)}
+.face .w{font:700 clamp(34px,11vw,46px)/1.05 'Space Grotesk',sans-serif;overflow-wrap:anywhere}
+.face .cls{font-size:14px;opacity:.85}
+.face .ex{font-size:16px}
+.face .hint{font-size:13px;opacity:.8}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.row2 button{min-height:56px;border-radius:18px;border:0;font-weight:600;font-size:16px}
+.again{background:var(--t3);color:var(--tink)}.know{background:var(--btn);color:var(--onbtn)}
+.save{width:48px;height:48px;border-radius:14px;border:0;background:#4A1A35;color:var(--hot);display:grid;place-content:center}
+.save[aria-pressed=true]{background:var(--hot);color:var(--plum)}
+
+/* ---------- Answer choices (listening + grammar) ---------- */
+.opts{display:grid;gap:8px}
+.opt{min-height:56px;border:2px solid transparent;border-radius:16px;background:var(--t3);color:var(--tink);text-align:left;padding:12px 16px;font-size:16px;transition:transform .15s ease,background .2s}
+.opt.ok{background:var(--okbg);border-color:var(--ok);color:var(--ok);font-weight:600}
+.opt.no{background:var(--nobg);border-color:var(--no);color:var(--no);animation:shake .3s}
+.opt[disabled]{cursor:default}
+@keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+.expl{border-radius:16px;padding:14px 16px;background:var(--t1);color:var(--tink);font-size:15px}
+
+/* ---------- Listening: play button and sound wave ---------- */
+.player{display:flex;align-items:center;gap:16px}
+.play{width:72px;height:72px;border-radius:24px;border:0;background:var(--btn);color:var(--onbtn);display:grid;place-content:center;flex:none}
+.wave{flex:1;display:flex;align-items:center;gap:3px;height:48px}
+.wave i{flex:1;background:var(--tmut);border-radius:2px;opacity:.5}
+.playing .wave i{animation:wv 1s ease-in-out infinite;opacity:1;background:var(--btn)}
+@keyframes wv{50%{transform:scaleY(.35)}}
+details summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+
+/* ---------- Speaking: round timer ---------- */
+.ring{width:200px;height:200px;margin:8px auto;position:relative}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:14}.ring .tr{stroke:var(--t1)}.ring .pr{stroke:var(--btn);stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.ring b{position:absolute;inset:0;display:grid;place-content:center;font:700 48px/1 'Space Grotesk',sans-serif}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips span{background:var(--t1);color:var(--tink);border-radius:999px;padding:8px 12px;font-size:14px}
+
+/* ---------- "Well done" screen ---------- */
+.win{text-align:center;display:grid;gap:14px;justify-items:center;padding-top:20px}
+.check{width:120px;height:120px;border-radius:40px;background:var(--plum);color:var(--hot);display:grid;place-content:center;animation:pop .5s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pop{from{transform:scale(.3) rotate(-20deg);opacity:0}}
+.win h1{font-size:44px;line-height:1.05}
+
+/* ---------- My words list and Progress page ---------- */
+.search{width:100%;min-height:52px;border-radius:16px;border:0;background:var(--surf);color:var(--tink);padding:12px 16px;font:16px Inter,sans-serif}
+.wl{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.wl li{background:var(--surf);color:var(--tink);border-radius:18px;padding:14px 16px;display:flex;justify-content:space-between;gap:12px;align-items:center}
+.wl b{font:700 18px/1.2 'Space Grotesk',sans-serif;display:block}
+.wl span{font-size:14px;color:var(--tmut)}
+.wl em{font-style:normal;font-size:12px;font-weight:600;background:var(--t1);padding:4px 8px;border-radius:999px;white-space:nowrap}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.kpi{border-radius:24px;padding:16px;color:var(--tink)}
+.kpi b{font:700 44px/1 'Space Grotesk',sans-serif;display:block}
+.kpi span{font-size:14px;color:var(--tmut)}
+.kpi.c4{color:var(--cream)}   /* dark tile: light text */
+.kpi.c4 span{color:#F0BFD3}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;align-items:end;height:150px}
+.week div{display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end;font-size:12px;font-weight:600}
+.week i{width:100%;border-radius:10px 10px 4px 4px;background:var(--hot);min-height:4px;transition:height .6s ease}
+.week .today i{background:var(--plum)}
+:root[data-theme=dark] .week .today i{background:var(--cream)}
+.skills{display:grid;gap:10px}
+.skills div{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.5em;gap:10px;align-items:center;font-size:14px}
+.skills s{text-decoration:none;height:14px;border-radius:7px;background:var(--t1);overflow:hidden;display:block}
+.skills s i{display:block;height:100%;background:var(--btn);border-radius:7px}
+.skills em{font-style:normal;text-align:right;font-weight:600}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .week .today i{background:var(--cream)}}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
