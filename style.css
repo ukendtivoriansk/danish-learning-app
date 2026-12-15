@@ -127,6 +127,7 @@ details summary{min-height:44px;display:flex;align-items:center;font-weight:600;
 .win h1{font-size:44px;line-height:1.05}
 
 /* ---------- My words list and Progress page ---------- */
+.panel .search{background:var(--t3);border:2px solid var(--t1)}   /* fields inside a white panel: pink so you can see them */
 .search{width:100%;min-height:52px;border-radius:16px;border:0;background:var(--surf);color:var(--tink);padding:12px 16px;font:16px Inter,sans-serif}
 .wl{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .wl li{background:var(--surf);color:var(--tink);border-radius:18px;padding:14px 16px;display:flex;justify-content:space-between;gap:12px;align-items:center}
