@@ -191,7 +191,7 @@ skriv(){
   <p class="kick" id="wc">${n} ord · words ${n>=150?'✓':'(mål · goal 150–250)'}</p>
  </div>
  <div><p class="kick" style="color:inherit;margin-bottom:8px">Nyttige vendinger · Useful phrases</p><div class="chips" lang="da">${PH.map(p=>`<span>${p}</span>`).join('')}</div></div>
- ${r&&!r.ok?`<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(r.message)}</div>`:''}
+ ${r&&!r.ok?`<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(r.message)}</div>${cfg.url?'':'<button class="ghost" data-a="go:setup">Åbn AI-forbindelse · Open AI connection</button>'}`:''}
  ${ctaBtn(ui.busy?'Retter… · Correcting…':'Ret min tekst',ui.busy?'This takes 10–30 seconds':'Correct my text with AI','correct',ui.busy||n<20)}`},
 
 // AI settings: paste the backend link + access code, then test the AI
