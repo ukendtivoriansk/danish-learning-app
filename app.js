@@ -103,7 +103,10 @@ async function callAI(action,data){
   const ctl=window.AbortController?new AbortController():null,tmo=setTimeout(()=>ctl&&ctl.abort(),60000);
   const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify(Object.assign({action:action,code:cfg.code},data||{})),signal:ctl?ctl.signal:undefined});
   clearTimeout(tmo);
-  return await r.json();
+  const txt=await r.text();
+  try{return JSON.parse(txt)}catch(e){   // the backend sent an error page instead of an answer
+   const m=txt.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,160);
+   return{ok:false,message:'The backend had a problem (Apps Script error '+r.status+'): '+m}}
  }catch(err){
   if(err&&err.name==='AbortError')return{ok:false,message:'The AI took more than 60 seconds. Google is probably busy: try again in a minute. · AI\'en svarede ikke.'};
   return{ok:false,message:'Could not reach the backend. Check the link and your internet. · Ingen forbindelse.'}}
