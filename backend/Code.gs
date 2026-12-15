@@ -53,6 +53,7 @@ function handleRequest(request) {
   if (String(request.code || '') !== appCode) return { ok: false, message: 'Wrong access code.' };
 
   if (request.action === 'ping') return pingAI();
+  if (request.action === 'correct') return correctText(request.text, request.topic);
   return { ok: false, message: 'Unknown action: ' + request.action };
 }
 
@@ -70,6 +71,89 @@ function pingAI() {
 }
 
 // ---------------------------------------------------------------------------
+// 2b. Step 3 – Writing: correct a text at C1 level and save the mistakes.
+// ---------------------------------------------------------------------------
+// The exact shape of the answer we want from Gemini (a "schema").
+const CORRECTION_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    corrected_text: { type: 'STRING', description: 'The whole text, corrected and improved to natural C1 Danish.' },
+    level: { type: 'STRING', description: 'Estimated CEFR level of the original text, e.g. B2, B2+, C1.' },
+    feedback_en: { type: 'STRING', description: '2-3 encouraging sentences in English: strengths and the one thing to focus on.' },
+    mistakes: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          original: { type: 'STRING', description: 'The wrong words, copied exactly from the text.' },
+          correction: { type: 'STRING', description: 'The corrected words.' },
+          type: { type: 'STRING', enum: ['grammar', 'word order', 'word choice', 'spelling', 'punctuation', 'style'] },
+          explanation_en: { type: 'STRING', description: 'Short, simple explanation in English.' },
+          rule_da: { type: 'STRING', description: 'The rule in one short Danish sentence.' },
+        },
+        required: ['original', 'correction', 'type', 'explanation_en', 'rule_da'],
+      },
+    },
+    better_phrases: {
+      type: 'ARRAY',
+      description: '3 C1-level Danish words or expressions that would make this text richer.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          phrase: { type: 'STRING' },
+          meaning_en: { type: 'STRING' },
+          example_da: { type: 'STRING', description: 'One example sentence about the same topic.' },
+        },
+        required: ['phrase', 'meaning_en', 'example_da'],
+      },
+    },
+  },
+  required: ['corrected_text', 'level', 'feedback_en', 'mistakes', 'better_phrases'],
+};
+
+/**
+ * Corrects Grace's text with Gemini (Hydrogen first), then saves the text and each
+ * mistake in the Sheet ("Writing" and "Mistakes" tabs).
+ * @param {string} text The text written in the app.
+ * @param {string} topic The topic of the day.
+ */
+function correctText(text, topic) {
+  text = String(text || '').trim();
+  if (text.split(/\s+/).length < 20) return { ok: false, message: 'Write at least 20 words first. · Skriv mindst 20 ord.' };
+  if (text.length > 6000) return { ok: false, message: 'Your text is too long (max about 900 words).' };
+
+  const instructions = [
+    'Du er en erfaren, venlig dansklærer for en voksen udlænding på B2-niveau, som vil nå C1.',
+    'Ret teksten omhyggeligt: grammatik, ordstilling (inversion, ikke/aldrig i ledsætninger), bøjning, kongruens, præpositioner, stavning, tegnsætning og ordvalg.',
+    'Find ALLE reelle fejl, men ret ikke ting, der allerede er korrekte. Hvis teksten er korrekt men lidt simpel, så giv "style"-forslag mod C1.',
+    '"original" skal være kopieret præcist fra teksten. Forklaringer på engelsk skal være korte og enkle.',
+  ].join(' ');
+  const question = 'Emne: ' + (topic || '(frit emne)') + '\n\nTekst:\n' + text;
+
+  const answer = askGemini(instructions, question, CORRECTION_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) { logRequest('correct', 'error: ' + answer.message); return answer; }
+
+  let result;
+  try { result = JSON.parse(answer.text); } catch (error) {
+    return { ok: false, message: 'The AI answer was not readable. Please try again.' };
+  }
+  result.mistakes = result.mistakes || [];
+  result.better_phrases = result.better_phrases || [];
+
+  // Save in the Sheet so later steps (grammar, vocabulary) can train you on your own mistakes.
+  const now = new Date();
+  getOrCreateSheet('Writing', ['Date', 'Topic', 'Words', 'Level', 'Mistakes', 'Text', 'Corrected text'])
+    .appendRow([now, topic || '', text.split(/\s+/).length, result.level, result.mistakes.length, text, result.corrected_text]);
+  const mistakesSheet = getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)']);
+  result.mistakes.forEach(m => mistakesSheet.appendRow([now, m.type, m.original, m.correction, m.explanation_en, m.rule_da]));
+  logRequest('correct', answer.model + ' · ' + result.mistakes.length + ' mistakes');
+
+  result.ok = true;
+  result.model = answer.model;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // 3. Talking to Gemini (reused by every later step).
 // ---------------------------------------------------------------------------
 /**
@@ -78,9 +162,10 @@ function pingAI() {
  * @param {string} instructions How the AI should behave (the "system instruction").
  * @param {string} question What we ask.
  * @param {Object=} schema Optional: the exact shape of a JSON answer.
+ * @param {string=} preferModel Optional: try this model first (ex. 'gemini-4-hydrogen' for corrections).
  * @return {{ok:boolean, text?:string, model?:string, message?:string}}
  */
-function askGemini(instructions, question, schema) {
+function askGemini(instructions, question, schema, preferModel) {
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('GEMINI_API_KEY');
   if (!key) return { ok: false, message: 'GEMINI_API_KEY is missing in the Script Properties.' };
@@ -102,6 +187,7 @@ function askGemini(instructions, question, schema) {
   let listFetched = false;
   if (!models.length) { models = findAvailableModels(key); listFetched = true; }
   if (!models.length) models = [AI_DEFAULT_MODEL];
+  if (preferModel && !props.getProperty('AI_MODEL')) models = [preferModel].concat(models.filter(m => m !== preferModel));
 
   let response = null, model = '', tries = 0;
   for (let i = 0; i < models.length && tries < 3; i++) {
@@ -256,4 +342,10 @@ function testBackend() {
   console.log('APP_CODE: ' + (props.getProperty('APP_CODE') ? 'OK' : 'MISSING'));
   const result = pingAI();
   console.log(result.ok ? '✅ Gemini (' + result.model + '): ' + result.text : '❌ ' + result.message);
+}
+
+/** Corrects a small sample text with mistakes. Look at the result in the "Execution log". */
+function testCorrection() {
+  const result = correctText('Jeg synes at arbejde hjemmefra er godt fordi man har ikke så meget transport. Men nogle gange jeg føler mig alene, og det er svært at snakke med kollegaerne. Derfor jeg tror at en blanding er det bedste for de fleste mennesker i dag.', 'Hjemmearbejde');
+  console.log(JSON.stringify(result, null, 2));
 }

@@ -26,7 +26,7 @@ const S=[
 {id:'ord',da:'Ordforråd',en:'Vocabulary',m:10,i:'book',c:'c4 w'},
 {id:'lyt',da:'Lytning',en:'Listening',m:10,i:'head',c:'c1'},
 {id:'gram',da:'Grammatik',en:'Grammar',m:10,i:'gram',c:'c2'},
-{id:'skriv',da:'Skrivning',en:'Writing',m:15,i:'pen',c:'c3 lockt',soon:1},
+{id:'skriv',da:'Skrivning',en:'Writing',m:15,i:'pen',c:'c3'},
 {id:'tale',da:'Tale',en:'Speaking',m:15,i:'talk',c:'c1'}];
 
 // ---------- 3. Sample lessons ----------
@@ -56,6 +56,23 @@ const GQ=[
 [['I dag har jeg ikke tid.','I dag jeg har ikke tid.'],0,'Pas på: i en hovedsætning står verbet på plads 2, og “ikke” kommer efter verbet. In a main clause the verb comes second and “ikke” follows it.']];
 // Useful phrases for speaking
 const PH=['Jeg vil argumentere for, at …','På den ene side … på den anden side …','Det taler for, at …','Man kan indvende, at …','Alt i alt mener jeg, at …'];
+// Writing topics (work and daily life). One per day; "Andet emne" shows the next one.
+const TOPICS=[
+['Bør det være en ret at arbejde hjemmefra?','Should working from home be a right?'],
+['Hvordan kan man skabe et godt arbejdsmiljø?','How can you create a good work environment?'],
+['Er det svært at blive en del af det danske fællesskab?','Is it hard to become part of the Danish community?'],
+['Skal man kunne tale dansk for at arbejde i Danmark?','Should you have to speak Danish to work in Denmark?'],
+['Fordele og ulemper ved en firedages arbejdsuge','Pros and cons of a four-day working week'],
+['Hvordan påvirker sociale medier vores hverdag?','How do social media affect our daily life?'],
+['Bør cyklen have førsteret i byen frem for bilen?','Should bikes come before cars in the city?'],
+['Hvad gør en god leder?','What makes a good manager?'],
+['Skal kunstig intelligens bruges mere på arbejdspladsen?','Should AI be used more at work?'],
+['Den danske work-life balance: myte eller virkelighed?','Danish work-life balance: myth or reality?'],
+['Hvordan bør man håndtere stress på jobbet?','How should stress at work be handled?'],
+['Er det vigtigt at fejre højtider på arbejdspladsen?','Is it important to celebrate holidays at work?'],
+['Bør offentlig transport være gratis?','Should public transport be free?'],
+['Hvordan lærer voksne bedst et nyt sprog?','How do adults best learn a new language?']];
+const dayNumber=()=>Math.floor(Date.now()/864e5);
 
 // ---------- 4. Saved progress (what you finished today + your saved words) ----------
 const today=()=>{const d=new Date();return`${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`};
@@ -96,14 +113,14 @@ const V_={
 // Home ("I dag" = today)
 home(){
  const m=mins(),n=nextS();
- return`<div class="top"><span>Dansk C1</span><span class="pill">Trin 1 · Step 1</span></div>
- <section class="big" aria-live="polite"><b>${45-m}</b><p>${m===0?'minutter i dag<span>minutes to go today</span>':n?'minutter tilbage<span>minutes left today</span>':'min · resten i trin 3<span>The rest unlocks in step 3</span>'}</p></section>
+ return`<div class="top"><span>Dansk C1</span><span class="pill">Trin 3 · Step 3</span></div>
+ <section class="big" aria-live="polite"><b>${45-m}</b><p>${m===0?'minutter i dag<span>minutes to go today</span>':n?'minutter tilbage<span>minutes left today</span>':'minutter tilbage<span>All done today 🎉</span>'}</p></section>
  <div class="bar" aria-hidden="true">${S.map(s=>`<i style="width:${st.done[s.id]?s.m/45*100:0}%"></i>`).join('')}</div>
  ${n?ctaBtn(`${m?'Fortsæt':'Start'} ${n.da}`,`${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Godt gået!','All done today · see your progress','go:stats')}
  <section class="grid" aria-label="Dagens plan · Today's plan">${S.map(s=>`<button class="tile ${s.c} ${st.done[s.id]?'done':''}" data-a="go:${s.id}">
   <span class="min">${st.done[s.id]?'✓ ':''}${s.m} min</span><span class="ic">${svg(s.i)}</span>
   <span>${s.soon?'<span class="tag">Trin 3 · Step 3</span>':n&&n.id===s.id?'<span class="tag">Næste · Next</span>':''}<h2>${s.da}</h2><span class="en">${s.en}</span></span></button>`).join('')}</section>
- <p class="note">Sample lessons for now. Progress is saved on this device only.</p>`},
+ <p class="note">Writing uses the AI. The other lessons are samples for now.</p>`},
 
 // Vocabulary: flashcards. "Again" puts the card at the back, "Know it" removes it.
 ord(){
@@ -153,12 +170,29 @@ tale(){
  ${ui.t<120||ui.run||ui.r!=null?`<div class="panel"><h3 style="font-size:19px;margin-bottom:10px">Hvordan gik det? · How did it go?</h3><div class="opts">${['Flydende · Fluent','Okay, lidt pauser · Some pauses','Svært · Hard'].map((o,k)=>`<button class="opt ${ui.r===k?'ok':''}" data-a="rate:${k}">${o}</button>`).join('')}</div></div>`:''}
  ${ctaBtn('Afslut tale','Finish · +15 min','fin:tale',ui.r==null)}`},
 
-// Writing: not built yet, comes in step 3
+// Writing: write about the topic of the day, then the AI corrects it (step 3)
 skriv(){
- const s=S[3];
- return`${head(s,'Trin 3 · Step 3')}
- <div class="panel" style="text-align:center;display:grid;gap:12px;justify-items:center;padding:32px 20px"><span class="check" style="width:96px;height:96px;border-radius:32px">${svg('pen',40)}</span><h2 style="font-size:28px">Kommer i trin 3</h2><p class="en" style="color:inherit">Writing unlocks in step 3. You’ll write a 250-word opinion piece (debatindlæg) each day and get feedback on grammar and word choice.</p></div>
- ${ctaBtn('Tilbage til i dag','Back to today','home')}`},
+ const s=S[3];if(ui.ti==null)ui={ti:dayNumber()%TOPICS.length};
+ const t=TOPICS[ui.ti],txt=st.draft||'',n=txt.trim()?txt.trim().split(/\s+/).length:0,r=ui.res;
+ if(r&&r.ok)return`${head(s,'Rettelse · Correction')}
+ <div class="kpis"><div class="kpi c4"><b>${esc(r.level)}</b><span>dit niveau · your level</span></div><div class="kpi c1"><b>${r.mistakes.length}</b><span>rettelser · corrections</span></div></div>
+ <div class="panel"><p class="kick">Feedback</p><p style="margin-top:4px">${esc(r.feedback_en)}</p></div>
+ ${r.mistakes.map((m,k)=>`<div class="panel"><p class="kick">${k+1} · ${esc(m.type)}</p><p style="margin-top:6px" lang="da"><s style="color:var(--no)">${esc(m.original)}</s> → <b style="color:var(--ok)">${esc(m.correction)}</b></p><p class="en" style="margin-top:6px">${esc(m.explanation_en)}</p><p style="margin-top:4px;font-size:14px" lang="da">📌 ${esc(m.rule_da)}</p></div>`).join('')}
+ <div class="panel"><p class="kick">Rettet tekst · Corrected text</p><p style="margin-top:6px;white-space:pre-wrap" lang="da">${esc(r.corrected_text)}</p></div>
+ <div><p class="kick" style="color:inherit;margin-bottom:8px">C1-udtryk til næste gang · C1 phrases for next time</p><div class="opts">${r.better_phrases.map(p=>`<div class="expl"><b lang="da">${esc(p.phrase)}</b> · ${esc(p.meaning_en)}<br><span lang="da" style="font-size:14px">${esc(p.example_da)}</span></div>`).join('')}</div></div>
+ <p class="note">Model: ${esc(r.model)} · Saved in your Google Sheet</p>
+ ${ctaBtn('Afslut skrivning','Finish · +15 min','fin:skriv')}
+ <button class="ghost" data-a="rewrite">Skriv videre · Keep editing</button>`;
+ return`${head(s,'Debatindlæg · Opinion piece')}
+ <div class="panel"><p class="kick">Dagens emne · Today's topic</p><h2 style="font-size:24px;line-height:1.15;margin-top:4px" lang="da">${t[0]}</h2><p class="en" style="margin-top:6px">${t[1]} Give your opinion with 2 arguments and a conclusion. Aim for 150–250 words.</p>
+  <button class="ghost" data-a="topic" style="margin-top:12px">Andet emne · Other topic</button></div>
+ <div class="panel" style="display:grid;gap:8px">
+  <textarea id="draft" class="search" lang="da" spellcheck="false" rows="12" placeholder="Skriv din tekst her… · Write your text here…" style="resize:vertical;line-height:1.5">${esc(txt)}</textarea>
+  <p class="kick" id="wc">${n} ord · words ${n>=150?'✓':'(mål · goal 150–250)'}</p>
+ </div>
+ <div><p class="kick" style="color:inherit;margin-bottom:8px">Nyttige vendinger · Useful phrases</p><div class="chips" lang="da">${PH.map(p=>`<span>${p}</span>`).join('')}</div></div>
+ ${r&&!r.ok?`<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(r.message)}</div>`:''}
+ ${ctaBtn(ui.busy?'Retter… · Correcting…':'Ret min tekst',ui.busy?'This takes 10–30 seconds':'Correct my text with AI','correct',ui.busy||n<20)}`},
 
 // AI settings: paste the backend link + access code, then test the AI
 setup(){
@@ -187,7 +221,7 @@ stats(){
  const m=mins(),d=new Date().getDay(),wd=['M','T','O','T','F','L','S'],ix=(d+6)%7;
  const sample=[45,30,45,0,45,40,30];const wk=sample.map((v,j)=>j===ix?m:j>ix?0:v);
  const tot={ord:120,lyt:110,gram:100,tale:150};
- return`<div class="top"><span>Fremskridt</span><span class="pill">Trin 1 · Step 1</span></div>
+ return`<div class="top"><span>Fremskridt</span><span class="pill">Trin 3 · Step 3</span></div>
  <div class="kpis"><div class="kpi c4"><b>4</b><span>dage i træk · day streak</span></div><div class="kpi c1"><b>${m}</b><span>min i dag · today</span></div><div class="kpi c3"><b>${st.saved.length}</b><span>gemte ord · saved words</span></div><div class="kpi c2"><b>6t 20m</b><span>denne måned · this month</span></div></div>
  <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Denne uge · This week</h2><div class="week">${wk.map((v,j)=>`<div class="${j===ix?'today':''}"><span>${v||''}</span><i style="height:${v/45*100}%"></i><span>${wd[j]}</span></div>`).join('')}</div></div>
  <div class="panel"><h2 style="font-size:20px;margin-bottom:14px">Minutter pr. færdighed · By skill</h2><div class="skills">${S.filter(s=>!s.soon).map(s=>`<div><span>${s.da}</span><s><i style="width:${tot[s.id]/150*100}%"></i></s><em>${tot[s.id]}</em></div>`).join('')}</div></div>
@@ -217,7 +251,12 @@ addEventListener('hashchange',()=>{stopAll();ui={};render();window.scrollTo(0,0)
 
 // ---------- 8. Reacting to taps and typing ----------
 // Typing in the search box of "My words"
-app.addEventListener('input',e=>{if(e.target.id==='srch'){ui.s=e.target.value;const p=e.target.selectionStart;render();const n=document.getElementById('srch');n.focus();n.setSelectionRange(p,p)}});
+app.addEventListener('input',e=>{
+ if(e.target.id==='draft'){   // save the text as you type, and update the word counter
+  st.draft=e.target.value;save();const n=st.draft.trim()?st.draft.trim().split(/\s+/).length:0;
+  document.getElementById('wc').textContent=n+' ord · words '+(n>=150?'✓':'(mål · goal 150–250)');
+  const c=document.querySelector('[data-a="correct"]');if(c&&!ui.busy)c.disabled=n<20;return}
+ if(e.target.id==='srch'){ui.s=e.target.value;const p=e.target.selectionStart;render();const n=document.getElementById('srch');n.focus();n.setSelectionRange(p,p)}});
 // Every button has a data-a="action" label; this decides what each action does
 app.addEventListener('click',e=>{
  const b=e.target.closest('[data-a]');if(!b)return;const[a,x,y]=b.dataset.a.split(':');
@@ -243,6 +282,11 @@ app.addEventListener('click',e=>{
    const c=document.querySelector('.ring .pr'),k=document.getElementById('clk');if(c){c.style.strokeDashoffset=565.5*(1-ui.t/120);k.textContent=`${Math.floor(ui.t/60)}:${String(ui.t%60).padStart(2,'0')}`}},1000);return render()}
  if(a==='trs'){clearInterval(tm);tm=null;ui.t=120;ui.run=0;return render()}
  if(a==='rate'){ui.r=+x;return render()}
+ if(a==='topic'){ui.ti=(ui.ti+1)%TOPICS.length;return render()}
+ if(a==='rewrite'){ui.res=null;return render()}
+ if(a==='correct'){   // send the text to the AI for correction
+  ui.busy=1;ui.res=null;render();
+  callAI('correct',{text:st.draft||'',topic:TOPICS[ui.ti][0]}).then(res=>{ui.busy=0;ui.res=res;if(location.hash==='#skriv'){render();window.scrollTo(0,0)}});return}
  if(a==='cfgsave'){   // save the backend link and code on this device
   cfg.url=document.getElementById('cfg-url').value.trim();cfg.code=document.getElementById('cfg-code').value.trim();saveCfg();
   ui.saved=1;ui.res=null;return render()}
@@ -250,7 +294,7 @@ app.addEventListener('click',e=>{
   cfg.url=document.getElementById('cfg-url').value.trim()||cfg.url;cfg.code=document.getElementById('cfg-code').value.trim()||cfg.code;saveCfg();
   ui.busy=1;ui.res=null;render();
   callAI('ping').then(res=>{ui.busy=0;ui.res=res;if(location.hash==='#setup')render()});return}
- if(a==='fin'){stopAll();const s=S.find(v=>v.id===x);app.innerHTML=finish(s);window.scrollTo(0,0);return}
+ if(a==='fin'){stopAll();if(x==='skriv'){st.draft='';save()}const s=S.find(v=>v.id===x);app.innerHTML=finish(s);window.scrollTo(0,0);return}
 });
 
 // Show the first screen when the app opens

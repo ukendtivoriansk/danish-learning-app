@@ -10,3 +10,4 @@ vocabulary, listening, grammar, writing and speaking.
 
 Step 1: all screens work with sample lessons.
 Step 2: `backend/Code.gs` (Google Apps Script) connects the app to Gemini. Set it up once, then paste its link in the app under Fremskridt → AI-forbindelse.
+Step 3: Writing. The AI corrects your text at C1 level (Gemini 4 Hydrogen first) and saves your mistakes in the "Mistakes" tab of the Sheet.
