@@ -301,6 +301,7 @@ gram(){
  const q=Q[ui.g];
  return`${head(s,`${esc(L.topic_da)}`)}${dots(Q.length,ui.g)}
  <div class="panel"><p class="kick">Regel · Rule${L.fromMistakes?' · from your mistakes':''}</p><p style="margin-top:4px" lang="da"><b>${esc(L.rule_da)}</b></p><p class="en" style="margin-top:4px">${esc(L.rule_en)}</p></div>
+ ${q.own?'<p class="pill" style="justify-self:start">✍️ Din egen sætning · From your own writing</p>':''}
  <h2 style="font-size:24px">Vælg den rigtige sætning<span class="en" style="display:block;font:400 14px Inter,sans-serif;color:inherit;opacity:.85">Pick the correct sentence</span></h2>
  <div class="opts">${q.options.map((o,k)=>{const cl=ui.a==null?'':k===q.answer?'ok':k===ui.a?'no':'';return`<button class="opt ${cl}" data-a="gq:${k}" ${ui.a!=null?'disabled':''} lang="da">${esc(o)}</button>`}).join('')}</div>
  ${ui.a!=null?`<div class="expl" role="status">${ui.a===q.answer?'<b>Rigtigt!</b> ':'<b>Ikke helt.</b> '}${esc(q.explanation)}</div>${ctaBtn(ui.g+1<Q.length?'Næste':'Se resultat',ui.g+1<Q.length?`Next · ${ui.g+2} of ${Q.length}`:'See result','gnext')}`:''}`},
@@ -366,6 +367,7 @@ skriv(){
  ${mistakesHTML(r.mistakes)}
  <div class="panel"><p class="kick">Rettet tekst · Corrected text</p><p style="margin-top:6px;white-space:pre-wrap" lang="da">${esc(r.corrected_text)}</p></div>
  <div><p class="kick" style="color:inherit;margin-bottom:8px">C1-udtryk til næste gang · C1 phrases for next time</p><div class="opts">${r.better_phrases.map(p=>`<div class="expl"><b lang="da">${esc(p.phrase)}</b> · ${esc(p.meaning_en)}<br><span lang="da" style="font-size:14px">${esc(p.example_da)}</span></div>`).join('')}</div></div>
+ ${r.saved?`<div class="expl" role="status">✅ <b>Gemt til senere · Saved for later</b><br>📚 ${r.saved.phrases} udtryk + ${r.saved.words} ord → Ordforråd (flashcards)<br>🧩 ${r.saved.grammar} grammatikfejl → Grammatik (your next lessons)</div>`:''}
  <p class="note">Model: ${esc(r.model)} · Saved in your Google Sheet</p>
  ${ctaBtn('Afslut skrivning','Finish · +15 min','fin:skriv')}
  <button class="ghost" data-a="rewrite">Skriv videre · Keep editing</button>`;

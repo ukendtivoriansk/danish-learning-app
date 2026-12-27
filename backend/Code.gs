@@ -155,11 +155,17 @@ function correctText(text, topic) {
   const mistakesSheet = getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)']);
   result.mistakes.forEach(m => mistakesSheet.appendRow([now, m.type, m.original, m.correction, m.explanation_en, m.rule_da]));
   // New flashcards from this text: the C1 phrases + your word-choice and spelling mistakes.
-  addWords(result.better_phrases.map(p => ({ word: p.phrase, wordclass: 'udtryk', english: p.meaning_en, example_da: p.example_da, example_en: '', topic: 'writing' })), 'writing');
-  addWords(result.mistakes.filter(m => m.type === 'word choice' || m.type === 'spelling')
+  const phrasesAdded = addWords(result.better_phrases.map(p => ({ word: p.phrase, wordclass: 'udtryk', english: p.meaning_en, example_da: p.example_da, example_en: '', topic: 'writing' })), 'writing');
+  const wordsAdded = addWords(result.mistakes.filter(m => m.type === 'word choice' || m.type === 'spelling')
     .map(m => ({ word: m.correction, wordclass: 'ikke: ' + m.original, english: m.explanation_en, example_da: m.rule_da, example_en: '', topic: 'writing' })), 'writing');
   logRequest('correct', answer.model + ' · ' + result.mistakes.length + ' mistakes');
 
+  // Tell the app what was kept for later practice.
+  result.saved = {
+    phrases: phrasesAdded,
+    words: wordsAdded,
+    grammar: result.mistakes.filter(m => ['grammar', 'word order', 'style'].includes(m.type)).length,
+  };
   result.ok = true;
   result.model = answer.model;
   return result;
@@ -211,12 +217,15 @@ function addWords(words, source) {
   const known = new Set(sheet.getLastRow() > 1
     ? sheet.getRange(2, 2, sheet.getLastRow() - 1, 1).getValues().map(r => String(r[0]).toLowerCase().trim()) : []);
   const day = today_();
+  let added = 0;
   words.forEach(w => {
     const key = String(w.word || '').toLowerCase().trim();
     if (!key || known.has(key)) return;
     known.add(key);
     sheet.appendRow([day, w.word, w.wordclass, w.english, w.example_da, w.example_en, w.topic, source, 0, day]);
+    added++;
   });
+  return added;   // how many new flashcards (words already in your deck are skipped)
 }
 
 /** Asks Gemini for today's new words (half business Danish), avoiding words already learned. */
@@ -299,6 +308,7 @@ const GRAMMAR_SCHEMA = {
           options: { type: 'ARRAY', items: { type: 'STRING' }, description: '2 or 3 full Danish sentences; exactly one is correct.' },
           answer: { type: 'INTEGER', description: 'Index (from 0) of the correct sentence.' },
           explanation: { type: 'STRING', description: 'Why, in one Danish sentence followed by one English sentence.' },
+          own: { type: 'BOOLEAN', description: 'true if this exercise is built directly from one of her own sentences.' },
         },
         required: ['options', 'answer', 'explanation'],
       },
@@ -320,6 +330,7 @@ function makeGrammarLesson() {
     'Lav en kort grammatiklektion med 6 opgaver: vælg den korrekte sætning blandt 2-3 sætninger.',
     'De forkerte sætninger skal indeholde typiske fejl, som hun selv laver. Halvdelen af sætningerne skal handle om arbejdslivet (møder, e-mails, kampagner, kunder, projekter), resten om hverdagen.',
     'Placér det rigtige svar tilfældigt (ikke altid først).',
+    'Hvis der er fejl fra hendes egne tekster: lav mindst 2 opgaver direkte ud fra hendes egne sætninger (hendes original mod den rettede version) og sæt own=true på dem.',
   ].join(' ');
   const question = recent.length
     ? 'Her er hendes seneste fejl. Vælg det grammatiske emne, der går igen oftest, og træn det:\n' + recent.join('\n')
