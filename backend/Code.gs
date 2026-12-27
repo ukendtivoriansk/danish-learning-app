@@ -54,7 +54,7 @@ function handleRequest(request) {
 
   if (request.action === 'ping') return pingAI();
   if (request.action === 'correct') return correctText(request.text, request.topic);
-  if (request.action === 'deck') return getDeck();
+  if (request.action === 'deck') return getDeck(request.more);
   if (request.action === 'review') return reviewWord(request.id, request.known);
   if (request.action === 'grammar') return makeGrammarLesson();
   if (request.action === 'listening') return makeListening();
@@ -249,14 +249,14 @@ function makeNewWords_(existingWords) {
  * Today's flashcards: all cards that are due, plus today's new AI words
  * (created on the first visit of the day).
  */
-function getDeck() {
+function getDeck(more) {
   const sheet = getOrCreateSheet('Words', WORD_HEADERS);
   const day = today_();
   let rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, WORD_HEADERS.length).getValues() : [];
   let note = '';
 
   const newToday = rows.filter(r => dayText_(r[0]) === day && r[7] === 'ai').length;
-  if (newToday === 0) {
+  if (newToday === 0 || more) {   // more = you finished today's cards and want 8 extra words
     const made = makeNewWords_(rows.map(r => String(r[1])));
     if (made.ok) {
       addWords(made.words, 'ai');
@@ -592,6 +592,7 @@ function findVoiceModels(key) {
  */
 function askGemini(instructions, question, schema, preferModel) {
   const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('ANTHROPIC_API_KEY')) return askClaude(instructions, question, schema, preferModel);   // Claude key saved: use Claude for all text
   const key = props.getProperty('GEMINI_API_KEY');
   if (!key) return { ok: false, message: 'GEMINI_API_KEY is missing in the Script Properties.' };
   if (!reserveAIRequest(props)) return { ok: false, message: 'Daily AI limit reached. Try again tomorrow.' };
@@ -647,6 +648,91 @@ function askGemini(instructions, question, schema, preferModel) {
   const text = parts.map(p => p.text || '').join('').trim();
   if (!text) return { ok: false, message: 'The AI sent an empty answer. Try again.' };
   return { ok: true, text: text, model: model };
+}
+
+
+// ---------------------------------------------------------------------------
+// Claude (Anthropic) for all text answers, when the property ANTHROPIC_API_KEY is set.
+// The natural voice still comes from Gemini (Claude has no voice), so keep GEMINI_API_KEY too.
+// Optional properties: CLAUDE_MODEL (default claude-opus-5-6), CLAUDE_CHAT_MODEL (for conversations).
+// ---------------------------------------------------------------------------
+const CLAUDE_DEFAULT_MODEL = 'claude-opus-5-6';
+
+function askClaude(instructions, question, schema, preferModel) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('ANTHROPIC_API_KEY');
+  if (!reserveAIRequest(props)) return { ok: false, message: 'Daily AI limit reached. Try again tomorrow.' };
+  const fast = preferModel === 'fast';   // conversation: answer quickly
+  const model = (fast && props.getProperty('CLAUDE_CHAT_MODEL')) || props.getProperty('CLAUDE_MODEL') || CLAUDE_DEFAULT_MODEL;
+  const body = {
+    model: model,
+    max_tokens: 16000,
+    system: instructions,
+    messages: [{ role: 'user', content: question }],
+    output_config: { effort: fast ? 'low' : 'medium' },   // effort = how long Claude thinks before answering
+  };
+  if (schema) body.output_config.format = { type: 'json_schema', schema: toJsonSchema_(schema) };
+  const headers = { 'x-api-key': key, 'anthropic-version': '2026-10-21' };
+  if (!/haiku/.test(model)) {   // if Claude declines for safety reasons, Anthropic retries on another model
+    body.fallbacks = 'default';
+    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+  }
+
+  let response = null, data = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    response = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post', contentType: 'application/json', headers: headers,
+      payload: JSON.stringify(body), muteHttpExceptions: true,
+    });
+    const code = response.getResponseCode();
+    if (code === 200) {
+      data = JSON.parse(response.getContentText());
+      if (data.stop_reason === 'schema_enforcement_failed') { data = null; continue; }   // answer didn't fit the shape: ask again once
+      break;
+    }
+    if ([429, 500, 529].includes(code) && attempt === 0) { Utilities.sleep(1500); continue; }   // busy: wait a moment, try once more
+    break;
+  }
+  if (!data) {
+    const status = response.getResponseCode();
+    let detail = '';
+    try { detail = JSON.parse(response.getContentText()).error.message || ''; } catch (error) { /* no detail */ }
+    console.error('Claude (' + model + ') answered ' + status + ': ' + response.getContentText().slice(0, 1000));
+    if (status === 200) return { ok: false, message: 'The AI answer had the wrong shape. Please try again.' };
+    if (status === 401) return { ok: false, message: 'Anthropic refused the key. Check ANTHROPIC_API_KEY in the Script Properties.' };
+    if (status === 402 || /credit|billing/i.test(detail)) return { ok: false, message: 'Your Anthropic account has no credit left. Add credit on platform.claude.com.' };
+    if (status === 429) return { ok: false, message: 'Too many AI requests right now. Try again in a minute.' };
+    if (status === 529 || status === 500) return { ok: false, message: 'Claude is very busy right now. Try again in a minute.' };
+    return { ok: false, message: 'Claude refused the request (' + status + ')' + (detail ? ': ' + detail.slice(0, 200) : '.') };
+  }
+  if (data.stop_reason === 'refusal') return { ok: false, message: 'The AI declined this request. Try different wording.' };
+  if (data.stop_reason === 'max_tokens') return { ok: false, message: 'The AI answer was too long. Please try again.' };
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
+  if (!text) return { ok: false, message: 'The AI sent an empty answer. Try again.' };
+  return { ok: true, text: text, model: data.model || model };
+}
+
+/** Turns our Gemini-style schemas (type: 'OBJECT') into the JSON Schema Claude expects. */
+function toJsonSchema_(g) {
+  const out = {};
+  if (g.type) out.type = String(g.type).toLowerCase();
+  if (g.description) out.description = g.description;
+  if (g.enum) out.enum = g.enum;
+  if (g.items) out.items = toJsonSchema_(g.items);
+  if (g.properties) {
+    out.properties = {};
+    Object.keys(g.properties).forEach(k => { out.properties[k] = toJsonSchema_(g.properties[k]); });
+    out.required = g.required || [];
+    out.additionalProperties = false;
+  }
+  return out;
+}
+
+function testClaude() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('ANTHROPIC_API_KEY')) { console.log('Add ANTHROPIC_API_KEY in the Script Properties first.'); return; }
+  const result = askClaude('Du er en venlig dansklærer.', 'Skriv én kort sætning på dansk til Grace.', null, 'fast');
+  console.log(result.ok ? 'Claude OK (' + result.model + '): ' + result.text : result.message);
 }
 
 /** One call to Gemini. UrlFetchApp = "fetch a web address". muteHttpExceptions: get errors back instead of crashing. */

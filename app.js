@@ -237,14 +237,14 @@ ord(){
   if(cfg.url&&!ui.sample){
    if(ui.err)return`${head(s)}<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(ui.err)}</div>
     ${ctaBtn('Prøv igen','Try again','deckretry')}<button class="ghost" data-a="decksample">Brug eksempelord · Use sample words</button>`;
-   if(!ui.loading){ui.loading=1;callAI('deck').then(r=>{ui.loading=0;
+   if(!ui.loading){ui.loading=1;callAI('deck',ui.more?{more:true}:{}).then(r=>{ui.loading=0;
     if(r.ok){ui.cards=r.cards;ui.note=r.note;ui.q=r.cards.map((_,j)=>j);ui.k=0;ui.f=0;ui.n=r.cards.length}else ui.err=r.message;
     if(location.hash==='#ord')render()})}
-   return`${head(s)}<div class="panel" style="text-align:center;display:grid;gap:12px;justify-items:center;padding:32px 20px"><span class="check" style="width:96px;height:96px;border-radius:32px">${svg('book',40)}</span><h2 style="font-size:24px">Henter dagens ord…</h2><p class="en" style="color:inherit">Getting today's cards. The first time each day, the AI writes your new words: this takes 10–30 seconds.</p></div>`;
+   return`${head(s)}<div class="panel" style="text-align:center;display:grid;gap:12px;justify-items:center;padding:32px 20px"><span class="check" style="width:96px;height:96px;border-radius:32px">${svg('book',40)}</span><h2 style="font-size:24px">${ui.more?'Laver 8 nye ord…':'Henter dagens ord…'}</h2><p class="en" style="color:inherit">${ui.more?'The AI is writing 8 extra words for you: 10–30 seconds.':'Getting today\'s cards. The first time each day, the AI writes your new words: this takes 10–30 seconds.'}</p></div>`;
   }
   ui.cards=V.map(v=>({w:v[0],cls:v[1],en:v[2],exda:v[3],exen:v[4],topic:'sample'}));ui.q=ui.cards.map((_,j)=>j);ui.k=0;ui.f=0;ui.n=ui.cards.length;
  }
- if(!ui.n)return`${head(s)}<div class="panel" style="text-align:center"><h2 style="font-size:24px">Ingen kort i dag</h2><p class="en" style="color:inherit;margin-top:8px">No cards to review today. ${esc(ui.note||'')}</p></div>${ctaBtn('Tilbage til i dag','Back to today','home')}`;
+ if(!ui.n)return`${head(s)}<div class="panel" style="text-align:center"><h2 style="font-size:24px">Ingen kort i dag</h2><p class="en" style="color:inherit;margin-top:8px">No cards to review today. ${esc(ui.note||'')}</p></div>${cfg.url?ctaBtn('8 nye ord','Get 8 extra words','more:ord'):''}${ctaBtn('Tilbage til i dag','Back to today','home')}`;
  if(!ui.q.length)return finish(s,`${ui.n} kort`);
  const c=ui.cards[ui.q[0]],sv=st.mine.some(m=>m.w===c.w);
  const tag={business:'💼 Erhverv · Business',daily:'🏠 Hverdag · Daily',writing:'✍️ Fra din tekst · From your text'}[c.topic]||'';
@@ -436,6 +436,7 @@ function finish(s,extra){
  st.done[s.id]=true;save();const n=nextS();
  return`<div class="win"><span class="check">${svg('tick',56,3)}</span><h1>Godt klaret!</h1><p class="en" style="color:inherit;font-size:16px">${s.en} done · +${s.m} min${extra?' · '+extra:''}</p><p style="font:700 20px 'Space Grotesk',sans-serif">${45-mins()} min tilbage i dag</p></div>
  ${n?ctaBtn(`Videre til ${n.da}`,`Next: ${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Se dit fremskridt','See your progress','go:stats')}
+ ${['ord','gram','lyt'].includes(s.id)?`<button class="ghost" data-a="more:${s.id}">${s.id==='ord'?'➕ 8 nye ord · 8 extra words':'➕ Én runde til · One more round'}</button>`:''}
  <button class="ghost" data-a="home">Til forsiden · Home</button>`}
 
 // ---------- 7. Showing a screen ----------
@@ -511,6 +512,7 @@ app.addEventListener('input',e=>{
 app.addEventListener('click',e=>{
  const b=e.target.closest('[data-a]');if(!b)return;const[a,x,y]=b.dataset.a.split(':');
  if(a==='home')return go('home');
+ if(a==='more'){stopAll();ui={more:x==='ord'?1:0};if(location.hash==='#'+x)render();else location.hash=x;window.scrollTo(0,0);return}   // keep practising after the 10 minutes
  if(a==='go')return go(x);
  if(a==='flip'){ui.f=!ui.f;b.classList.toggle('flip',!!ui.f);return}
  if(a==='save'){const c=ui.cards[ui.q[0]];st.mine=st.mine.some(m=>m.w===c.w)?st.mine.filter(m=>m.w!==c.w):[...st.mine,{w:c.w,cls:c.cls,en:c.en}];save();return render()}
