@@ -60,6 +60,8 @@ function handleRequest(request) {
   if (request.action === 'listening') return makeListening();
   if (request.action === 'speaking') return speakingFeedback(request.text, request.topic);
   if (request.action === 'chat') return chatTurn(request.scenario, request.history, request.voice);
+  if (request.action === 'lookup') return lookupWord(request.word, request.sentence);
+  if (request.action === 'addWord') return addOneWord(request);
   if (request.action === 'voice') return makeVoice(request.text, request.voice);
   if (request.action === 'grammarResult') return saveGrammarResult(request.topic, request.score, request.total);
   return { ok: false, message: 'Unknown action: ' + request.action };
@@ -496,6 +498,44 @@ function chatTurn(scenario, history, withVoice) {
     result.voiceSeconds = Math.round((Date.now() - voiceStart) / 100) / 10;
   }
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Tap a word in Lytning: the AI explains it (dictionary form, meaning), and you can save it as a flashcard.
+// ---------------------------------------------------------------------------
+const LOOKUP_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    lemma: { type: 'STRING', description: 'Dictionary form to learn. Verbs with "at" (and the preposition when it belongs to the meaning here, e.g. "at satse på"); nouns with en/et; adjectives in basic form.' },
+    wordclass: { type: 'STRING', description: 'Danish word class, e.g. verbum, substantiv (en/et), adjektiv, adverbium, udtryk.' },
+    english: { type: 'STRING', description: 'Short English meaning in this context.' },
+    form_note: { type: 'STRING', description: 'One short Danish note on the form in the text, e.g. "satser" = nutid af at satse. Empty if the word is already in dictionary form.' },
+    example_da: { type: 'STRING', description: 'A short example sentence based on the text sentence.' },
+    example_en: { type: 'STRING', description: 'English translation of the example.' },
+  },
+  required: ['lemma', 'wordclass', 'english', 'form_note', 'example_da', 'example_en'],
+};
+
+function lookupWord(word, sentence) {
+  word = String(word || '').trim().slice(0, 60);
+  if (!word) return { ok: false, message: 'No word.' };
+  const answer = askGemini(
+    'Du er en dansk ordbog for en voksen, der lærer dansk på B2→C1-niveau. Forklar ordet, som det bruges i sætningen.',
+    'Ord: ' + word + '\nSætning: ' + String(sentence || '').slice(0, 600),
+    LOOKUP_SCHEMA, 'fast');
+  if (!answer.ok) return answer;
+  try {
+    const result = JSON.parse(answer.text);
+    result.ok = true;
+    return result;
+  } catch (error) {
+    return { ok: false, message: 'The AI answer was not readable. Please try again.' };
+  }
+}
+
+function addOneWord(w) {
+  const added = addWords([{ word: w.word, wordclass: w.wordclass, english: w.english, example_da: w.example_da, example_en: w.example_en, topic: 'listening' }], 'listening');
+  return { ok: true, added: added };   // added = 0 if the word was already in your flashcards
 }
 
 // ---------------------------------------------------------------------------

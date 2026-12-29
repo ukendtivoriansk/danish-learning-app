@@ -247,7 +247,7 @@ ord(){
  if(!ui.n)return`${head(s)}<div class="panel" style="text-align:center"><h2 style="font-size:24px">Ingen kort i dag</h2><p class="en" style="color:inherit;margin-top:8px">No cards to review today. ${esc(ui.note||'')}</p></div>${cfg.url?ctaBtn('8 nye ord','Get 8 extra words','more:ord'):''}${ctaBtn('Tilbage til i dag','Back to today','home')}`;
  if(!ui.q.length)return finish(s,`${ui.n} kort`);
  const c=ui.cards[ui.q[0]],sv=st.mine.some(m=>m.w===c.w);
- const tag={business:'💼 Erhverv · Business',daily:'🏠 Hverdag · Daily',writing:'✍️ Fra din tekst · From your text'}[c.topic]||'';
+ const tag={business:'💼 Erhverv · Business',daily:'🏠 Hverdag · Daily',writing:'✍️ Fra din tekst · From your text',listening:'🎧 Fra lytning · From listening'}[c.topic]||'';
  return`${head(s,`${ui.k} af ${ui.n} lært`)}${dots(ui.n,ui.k)}
  ${ui.note?`<p class="note">${esc(ui.note)}</p>`:''}
  <button class="card ${ui.f?'flip':''}" data-a="flip" aria-label="Vend kortet · Flip card"><div class="inner">
@@ -274,8 +274,8 @@ lyt(){
  <div class="panel"><p class="kick">Lyt to gange · Listen twice</p><h2 style="font-size:22px;margin:4px 0 14px" lang="da">${esc(L.title)}</h2>
   <div class="player ${ui.p?'playing':''}"><button class="play" data-a="play" aria-label="${ui.p?'Pause':'Afspil · Play'}">${svg(ui.p?'pause':'play',26)}</button><div class="wave" aria-hidden="true">${Array.from({length:28},(_,j)=>`<i style="height:${20+((j*37)%80)}%;animation-delay:${(j%7)*.12}s"></i>`).join('')}</div></div>
   <button class="ghost" data-a="slow" style="margin-top:12px">${ui.slow?'🐢 Langsomt · Slow (on)':'🐢 Langsomt · Slow'}</button>
-  <p class="en" id="amsg" style="margin-top:10px">${esc(ui.msg||lytVoiceMsg())}</p>
-  <details ${ui.tx?'open':''}><summary data-a="tx">Vis tekst · Show transcript</summary><p lang="da">${esc(L.text)}</p>
+  <p class="en" id="amsg" style="margin-top:10px">${esc(ui.msg||lytVoiceMsg())}</p>${cfg.url?'<p class="en" style="margin-top:4px">💡 Tryk på et ord i teksten for at gemme det · Tap any word in the transcript to save it</p>':''}
+  <details ${ui.tx?'open':''}><summary data-a="tx">Vis tekst · Show transcript</summary><p lang="da" class="tapwords">${tapWords(L.text)}</p>
   ${L.words.length?`<div class="chips" style="margin-top:10px">${L.words.map(w=>`<span><b lang="da">${esc(w.word)}</b> · ${esc(w.english)}</span>`).join('')}</div>`:''}</details></div>
  ${Q.map((q,j)=>`<div class="panel"><p class="kick">Spørgsmål ${j+1} · ${esc(q.q_en)}</p><h3 style="font-size:19px;margin:4px 0 12px" lang="da">${esc(q.q_da)}</h3><div class="opts">${q.options.map((o,k)=>{const a=ui.a[j];const cl=a==null?'':k===q.answer?'ok':k===a?'no':'';return`<button class="opt ${cl}" data-a="lq:${j}:${k}" ${a!=null?'disabled':''} lang="da">${esc(o)}</button>`}).join('')}</div></div>`).join('')}
  ${ctaBtn('Afslut lytning',`Finish · +10 min${all?' · '+Q.filter((q,j)=>ui.a[j]===q.answer).length+'/'+Q.length:''}`,'fin:lyt',!all)}`},
@@ -489,12 +489,45 @@ function hfListen(){
   t=>{ui.said=t;const b=document.getElementById('said');if(b)b.value=t});
  if(!ok){ui.listening=0;ui.hf=0;ui.micmsg='Your phone can\'t listen here, so hands-free is off. Use the 🎤 key on your keyboard.';render()}
 }
+// ---------- Tap a word in the Lytning transcript ----------
+// Each word becomes a button. Words you already saved are pink.
+function tapWords(text){
+ const known=new Set(st.mine.map(m=>String(m.w).toLowerCase()).concat(ui.addedForms||[]));
+ let i=0;ui.toks=[];
+ return String(text).split(/(\s+)/).map(t=>{
+  if(!t.trim())return t;
+  const clean=t.replace(/^[^\wæøåÆØÅ]+|[^\wæøåÆØÅ]+$/g,'');
+  if(!clean)return esc(t);
+  const n=i++;ui.toks.push(clean);
+  const cls=known.has(clean.toLowerCase())?'wd saved':ui.sheet&&ui.sheet.n===n?'wd on':'wd';
+  return`<span class="${cls}" data-a="wd:${n}" role="button" tabindex="0">${esc(t)}</span>`}).join('');
+}
+// The sentence of the text that contains word number n (gives the AI the context)
+function sentenceOf(text,n){
+ const parts=String(text).match(/[^.!?]+[.!?]*/g)||[text];let count=0;
+ for(const p of parts){const w=p.split(/\s+/).filter(x=>x.replace(/[^\wæøåÆØÅ]/g,'')).length;if(n<count+w)return p.trim();count+=w}
+ return parts[parts.length-1].trim();
+}
+function wordSheet(){
+ const sh=ui.sheet;if(!sh)return'';const d=sh.data;
+ return`<div class="sheetbg" data-a="wdclose"></div><div class="panel sheet" role="dialog" aria-label="Ord · Word">
+  <div class="grip"></div><p class="kick">Ord fra teksten · Word from the text</p>
+  ${sh.err?errBox(sh.err):!d?`<h2 style="font-size:30px" lang="da">${esc(sh.w)}</h2><p class="en" style="color:inherit">Slår ordet op… · Looking it up…</p>`:`
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><h2 style="font-size:30px" lang="da">${esc(d.lemma)}</h2><button class="ghost" data-a="wdsay" style="min-height:44px;padding:6px 14px" aria-label="Lyt · Listen">🔊</button></div>
+  <p class="en" style="color:inherit;font-size:17px"><b>${esc(d.english)}</b> · ${esc(d.wordclass)}</p>
+  ${d.form_note?`<p style="font-size:14px;opacity:.8" lang="da">I teksten: ${esc(d.form_note)}</p>`:''}
+  <div class="expl" lang="da">${esc(d.example_da)}<br><span class="en" style="font-size:14px">${esc(d.example_en)}</span></div>
+  ${sh.saved?`<div class="expl" role="status">✅ Gemt i Ordforråd · Saved for review${sh.saved==='dup'?' (it was already in your cards)':' tomorrow'}</div>`
+   :ctaBtn(sh.saving?'Gemmer…':'＋ Føj til Ordforråd','Add to my flashcards · Mine ord','wdadd',sh.saving)}`}
+  <button class="ghost" data-a="wdclose">Luk · Close</button></div>`;
+}
+
 function render(){
  const r=location.hash.slice(1);const k=V_[r]?r:'home';
  const sess=!['home','words','stats'].includes(k);   // during an exercise, hide the tab bar
  app.className=sess?'sess':'';nav.hidden=sess;
  nav.querySelectorAll('a').forEach(a=>a.dataset.t===k?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
- app.innerHTML=V_[k]();
+ app.innerHTML=V_[k]()+(k==='lyt'?wordSheet():'');
 }
 function go(r){stopAll();ui={};if(location.hash==='#'+r)render();else location.hash=r;window.scrollTo(0,0)}
 addEventListener('hashchange',()=>{stopAll();ui={};render();window.scrollTo(0,0)});
@@ -522,6 +555,24 @@ app.addEventListener('click',e=>{
  if(a==='decksample'){ui={sample:1};return render()}
  if(a==='lq'){ui.a[+x]=+y;return render()}
  if(a==='tx'){e.preventDefault();ui.tx=!ui.tx;return render()}
+ if(a==='wd'){   // tapped a word in the transcript: ask the AI what it means
+  const n=+x,w=ui.toks[n];if(!w)return;
+  if(!cfg.url){ui.sheet={n,w,err:'Connect the AI first (Fremskridt → AI-forbindelse) to look up words.'};return render()}
+  ui.look=ui.look||{};ui.sheet={n,w,data:ui.look[w]||null};render();
+  if(!ui.look[w]){const sh=ui.sheet;callAI('lookup',{word:w,sentence:sentenceOf(ui.L.text,n)}).then(r=>{
+   if(r.ok)ui.look[w]=r;if(ui.sheet!==sh)return;if(r.ok)sh.data=r;else sh.err=r.message;if(location.hash==='#lyt')render()})}
+  return}
+ if(a==='wdclose'){ui.sheet=null;return render()}
+ if(a==='wdsay'){if(ui.sheet&&ui.sheet.data)sayText(ui.sheet.data.lemma,'listening');return}
+ if(a==='wdadd'){   // save the word as a flashcard (Sheet "Words") and in Mine ord
+  const sh=ui.sheet,d=sh&&sh.data;if(!d||sh.saving)return;sh.saving=1;render();
+  callAI('addWord',{word:d.lemma,wordclass:d.wordclass,english:d.english,example_da:d.example_da,example_en:d.example_en}).then(r=>{
+   sh.saving=0;
+   if(r.ok){sh.saved=r.added?'yes':'dup';ui.addedForms=(ui.addedForms||[]).concat(sh.w.toLowerCase());
+    if(!st.mine.some(m=>m.w===d.lemma)){st.mine=[...st.mine,{w:d.lemma,cls:d.wordclass,en:d.english}];save()}}
+   else sh.err=r.message;
+   if(location.hash==='#lyt')render()});
+  return}
  if(a==='play'){   // read the listening text aloud: natural AI voice if ready, else the phone's Danish voice
   if(ui.p){try{player.pause();speechSynthesis.cancel()}catch(e){}ui.p=0;ui.msg=null;return render()}
   const rate=ui.slow?.8:1;
