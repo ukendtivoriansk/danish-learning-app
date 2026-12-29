@@ -14,6 +14,7 @@ Step 3: Writing. The AI corrects your text at C1 level (Gemini 4 Hydrogen first)
 Step 4: Vocabulary. Every day the AI adds 8 new C1 words (half business Danish) to the "Words" tab; cards use spaced repetition (boxes 0–5).
 Step 5: Grammar. The AI picks a C1 grammar topic from your own mistakes and makes a 6-question lesson (half about work); results go to the "Grammar" tab.
 Step 6: Listening. A new AI text every time (business or daily life), read aloud in Danish, with a slow mode, transcript, questions and key words.
+Reading (Læsning): a text with 10–15 gaps, like the official Danish tests. Drag words from a word bank into the gaps; mistakes are explained and saved to Grammatik.
 Step 7: Speaking. Monologue: talk (mic or keyboard dictation), get C1 feedback and a better version. Conversation: role-plays (job interview, client, manager, colleague) with small corrections.
 Step 8: Progress. Real streak, minutes this week and month, and minutes per skill.
 Natural voice + hands-free: the backend action "voice" uses Gemini text-to-speech (a different voice per role). In Samtale, "Hands-free" listens, sends when you pause, plays the answer and listens again. Phone voice stays as backup (Fremskridt → AI-forbindelse → Stemme).

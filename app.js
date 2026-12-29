@@ -15,17 +15,19 @@ talk:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8"/>',
 play:'<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
 pause:'<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" stroke="none"/>',
 back:'<path d="M15 5l-7 7 7 7"/>',
+read:'<path d="M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z"/>',
 heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
 tick:'<path d="M5 12l5 5L19 7"/>',
 reset:'<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/>'};
 const svg=(k,s=22,w=2)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
 
-// ---------- 2. The 5 skills of the day (id, Danish name, English name, minutes, icon, tile colour) ----------
+// ---------- 2. The 6 skills of the day (id, Danish name, English name, minutes, icon, tile colour) ----------
 // "soon:1" means the skill is not built yet (striped tile).
 const S=[
 {id:'ord',da:'Ordforråd',en:'Vocabulary',m:10,i:'book',c:'c4 w'},
 {id:'lyt',da:'Lytning',en:'Listening',m:10,i:'head',c:'c1'},
 {id:'gram',da:'Grammatik',en:'Grammar',m:10,i:'gram',c:'c2'},
+{id:'laes',da:'Læsning',en:'Reading',m:10,i:'read',c:'c2 w'},
 {id:'skriv',da:'Skrivning',en:'Writing',m:15,i:'pen',c:'c3'},
 {id:'tale',da:'Tale',en:'Speaking',m:15,i:'talk',c:'c1'}];
 
@@ -48,6 +50,11 @@ const LQ=[
 ['Hvad bekymrer kritikerne sig om?','What worries the critics?',['At de ansatte bliver syge','At ordningen bliver for dyr','At servicen for borgerne bliver ringere'],2],
 ['Hvornår kommer det endelige resultat?','When will the final result come?',['Næste år','Om to år','Det er allerede kommet'],0]];
 // Grammar quiz: [two sentences, number of the correct one, explanation]
+// Reading sample (used without the AI): a text with gaps [1]…[12] and a word bank with 3 wrong forms.
+const RQ={title:'Et nyt CRM-system',kind:'business',
+text:'Sidste år [1] vores marketingteam at skifte til et nyt CRM-system. Det var en [2] beslutning, fordi mange kunder klagede over, at de fik for [3] e-mails. Projektet blev [4] af vores nye projektleder, som [5] en klar plan med faste deadlines. [6] første måned var travl, men efter skiftet kan vi [7] vores kampagner langt mere præcist. Åbningsraten er [8] med 30 procent, og kunderne [9] os nu mere [10] feedback. Vi har også fået et [11] overblik over salget. Næste skridt bliver at [12] kollegerne i salgsafdelingen.',
+gaps:[['besluttede','verbum','Past tense (datid) of "at beslutte": something that happened last year.'],['klog','adjektiv','"beslutning" is an en-word, singular and indefinite: no ending.'],['mange','pronomen','"e-mails" can be counted, so "mange" (not "meget").'],['ledet','verbum','Passive with "blive": blev + past participle (ledet).'],['lavede','verbum','Past tense of "at lave", like the rest of the story.'],['Den','pronomen','"måned" is an en-word: den første måned.'],['målrette','verbum','After a modal verb (kan) the verb stays in the infinitive.'],['steget','verbum','"at stige" is a strong verb: steg, er steget.'],['giver','verbum','Present tense: it happens now (nu).'],['positiv','adjektiv','"feedback" is an en-word, so the adjective gets no -t.'],['bedre','adjektiv','Comparative of "god" is irregular: god, bedre, bedst.'],['inddrage','verbum','After "at" the verb is in the infinitive.']].map(g=>({answer:g[0],wordclass:g[1],explanation_en:g[2]})),
+bank:['mange','positivt','ledet','bedre','Den','stiget','besluttede','giver','meget','klog','inddrage','målrette','steget','lavede','positiv','Det']};
 const GQ=[
 [['Hun sagde, at hun ikke havde tid.','Hun sagde, at hun havde ikke tid.'],0,'I en ledsætning står “ikke” før verbet: at hun ikke havde. In a subordinate clause, “ikke” goes before the verb.'],
 [['Jeg ved, hvorfor han kommer aldrig til tiden.','Jeg ved, hvorfor han aldrig kommer til tiden.'],1,'“aldrig” er et sætningsadverbium, ligesom “ikke”: det står før verbet i ledsætningen. “aldrig” works exactly like “ikke”.'],
@@ -78,12 +85,13 @@ const dayNumber=()=>Math.floor(Date.now()/864e5);
 const today=()=>{const d=new Date();return`${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`};
 let st={day:today(),done:{},saved:[0,3,5]};
 try{const s=JSON.parse(localStorage.getItem('dc1app')||'null');if(s)st=Object.assign(st,s)}catch(e){}
-if(st.day!==today()){st.day=today();st.done={}}   // new day: start again at 45 minutes
+if(st.day!==today()){st.day=today();st.done={}}   // new day: start again with all minutes
 // "Mine ord": saved words are kept as {w: word, cls: word class, en: English}
 if(!st.hist)st.hist={};   // minutes per day, e.g. {'2026-12-15': 45}
 if(!st.tot)st.tot={};     // minutes per skill, e.g. {ord: 120}
 if(!st.mine)st.mine=(st.saved||[]).map(j=>V[j]&&{w:V[j][0],cls:V[j][1],en:V[j][2]}).filter(Boolean);
 const save=()=>{try{localStorage.setItem('dc1app',JSON.stringify(st))}catch(e){}};
+const DAY=S.reduce((a,s)=>a+s.m,0);   // minutes in a full day (all sections)
 const mins=()=>S.reduce((a,s)=>a+(st.done[s.id]?s.m:0),0);   // minutes done today
 const nextS=()=>S.find(s=>!s.soon&&!st.done[s.id]);          // next skill to do
 let ui={};   // temporary state of the screen you are on (current card, answers…)
@@ -220,8 +228,8 @@ const V_={
 home(){
  const m=mins(),n=nextS();
  return`<div class="top"><span>Dansk C1</span><span class="pill">🔥 ${streak()} ${streak()===1?'dag':'dage'}</span></div>
- <section class="big" aria-live="polite"><b>${45-m}</b><p>${m===0?'minutter i dag<span>minutes to go today</span>':n?'minutter tilbage<span>minutes left today</span>':'minutter tilbage<span>All done today 🎉</span>'}</p></section>
- <div class="bar" aria-hidden="true">${S.map(s=>`<i style="width:${st.done[s.id]?s.m/45*100:0}%"></i>`).join('')}</div>
+ <section class="big" aria-live="polite"><b>${DAY-m}</b><p>${m===0?'minutter i dag<span>minutes to go today</span>':n?'minutter tilbage<span>minutes left today</span>':'minutter tilbage<span>All done today 🎉</span>'}</p></section>
+ <div class="bar" aria-hidden="true">${S.map(s=>`<i style="width:${st.done[s.id]?s.m/DAY*100:0}%"></i>`).join('')}</div>
  ${n?ctaBtn(`${m?'Fortsæt':'Start'} ${n.da}`,`${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Godt gået!','All done today · see your progress','go:stats')}
  <section class="grid" aria-label="Dagens plan · Today's plan">${S.map(s=>`<button class="tile ${s.c} ${st.done[s.id]?'done':''}" data-a="go:${s.id}">
   <span class="min">${st.done[s.id]?'✓ ':''}${s.m} min</span><span class="ic">${svg(s.i)}</span>
@@ -232,7 +240,7 @@ home(){
 // "Again" puts the card at the back, "Know it" removes it. Each answer is saved in the Sheet
 // (spaced repetition: known cards come back later, hard cards come back tomorrow).
 ord(){
- const s=S[0];
+ const s=S.find(v=>v.id==='ord');
  if(!ui.q){
   if(cfg.url&&!ui.sample){
    if(ui.err)return`${head(s)}<div class="expl" role="status" style="background:var(--nobg);color:var(--no)"><b>❌</b> ${esc(ui.err)}</div>
@@ -260,7 +268,7 @@ ord(){
 // Listening: the AI writes a short news item (business or daily life), the phone reads it aloud,
 // then you answer the questions (step 6).
 lyt(){
- const s=S[1];
+ const s=S.find(v=>v.id==='lyt');
  if(!ui.L){
   if(cfg.url&&!ui.sample){
    if(ui.err)return`${head(s)}${errBox(ui.err)}${ctaBtn('Prøv igen','Try again','lytretry')}<button class="ghost" data-a="lytsample">Brug eksempeløvelse · Use the sample</button>`;
@@ -282,7 +290,7 @@ lyt(){
 
 // Grammar: a short AI lesson built from your own mistakes (step 5), then pick the correct sentence.
 gram(){
- const s=S[2];
+ const s=S.find(v=>v.id==='gram');
  if(!ui.L){
   if(cfg.url&&!ui.sample){
    if(ui.err)return`${head(s)}${errBox(ui.err)}${ctaBtn('Prøv igen','Try again','gramretry')}<button class="ghost" data-a="gramsample">Brug eksempeløvelse · Use the sample lesson</button>`;
@@ -306,11 +314,49 @@ gram(){
  <div class="opts">${q.options.map((o,k)=>{const cl=ui.a==null?'':k===q.answer?'ok':k===ui.a?'no':'';return`<button class="opt ${cl}" data-a="gq:${k}" ${ui.a!=null?'disabled':''} lang="da">${esc(o)}</button>`}).join('')}</div>
  ${ui.a!=null?`<div class="expl" role="status">${ui.a===q.answer?'<b>Rigtigt!</b> ':'<b>Ikke helt.</b> '}${esc(q.explanation)}</div>${ctaBtn(ui.g+1<Q.length?'Næste':'Se resultat',ui.g+1<Q.length?`Next · ${ui.g+2} of ${Q.length}`:'See result','gnext')}`:''}`},
 
+// Reading (Læsning): a text with 10–15 gaps, like the official Danish tests.
+// Drag a word from the word bank into a gap (or tap a gap, then tap a word). Tap a filled gap to send the word back.
+// 2 texts per session. Wrong answers are saved as mistakes, so Grammatik trains them later.
+laes(){
+ const s=S.find(v=>v.id==='laes'),N=cfg.url&&!ui.sample?2:1;
+ if(ui.fin)return finish(s,`${ui.tot} af ${ui.max} rigtige`);
+ if(!ui.R){
+  if(cfg.url&&!ui.sample){
+   if(ui.err)return`${head(s)}${errBox(ui.err)}${ctaBtn('Prøv igen','Try again','laesretry')}<button class="ghost" data-a="laessample">Brug eksempeltekst · Use the sample text</button>`;
+   if(!ui.loading){ui.loading=1;(ui.nextP||callAI('reading')).then(r=>{ui.loading=0;ui.nextP=null;
+    if(r.ok)startReading(r);else ui.err=r.message;if(location.hash==='#laes')render()})}
+   return`${head(s)}${loadingBox('read','Skriver din tekst…','The AI is writing a text with gaps for you: 10–30 seconds.')}`;
+  }
+  startReading(RQ);
+ }
+ const L=ui.R,n=L.gaps.length,filled=ui.fill.filter(v=>v!=null).length;
+ const parts=L.text.split(/\[(\d+)\]/);
+ const body=parts.map((t,j)=>{
+  if(j%2===0)return esc(t).replace(/\n/g,'<br>');
+  const i=+t-1,g=L.gaps[i];if(!g)return'…';const k=ui.fill[i],w=k!=null?L.bank[k]:null;
+  if(ui.checked){const ok=w===g.answer;return`<span class="gap ${ok?'ok':'no'}"><small>${i+1}</small>${ok?esc(g.answer):`${w?esc(w):'–'} → ${esc(g.answer)}`}</span>`}
+  return`<button class="gap ${w!=null?'f':ui.sel===i?'on':''}" data-a="gap:${i}" data-gap="${i}" aria-label="Hul ${i+1}${w?': '+esc(w):''}"><small>${i+1}</small>${w!=null?esc(w):'&nbsp;'}</button>`}).join('');
+ const sub=`${L.kind==='business'?'💼 Erhverv · Business':'🏠 Hverdag · Daily life'}`;
+ if(ui.checked){
+  const wrong=L.gaps.map((g,i)=>({g,i,w:ui.fill[i]!=null?L.bank[ui.fill[i]]:null})).filter(x=>x.w!==x.g.answer);
+  return`${head(s,sub)}${dots(N,ui.n+1)}
+  <div class="panel" style="display:grid;gap:10px"><p class="kick">Resultat · Result: ${n-wrong.length} af ${n} rigtige ${wrong.length<=2?'✨':''}</p><h2 style="font-size:22px" lang="da">${esc(L.title)}</h2><p class="rtext" lang="da">${body}</p></div>
+  ${wrong.length?`<div class="panel" style="display:grid;gap:14px">${wrong.map(x=>`<div><p class="kick">Hul ${x.i+1} · Gap ${x.i+1} · ${esc(x.g.wordclass)}</p><p lang="da" style="margin-top:4px">${x.w?`<s style="color:var(--no)">${esc(x.w)}</s> → `:''}<b style="color:var(--ok)">${esc(x.g.answer)}</b></p><p class="en" style="margin-top:4px">${esc(x.g.explanation_en)}</p></div>`).join('')}
+   <p class="note" style="text-align:left">${cfg.url&&!ui.sample?'🧩 Gemt i Grammatik · Saved to Grammatik, your next lessons will train these.':'In AI mode these mistakes are saved to Grammatik.'}</p></div>`:'<div class="expl" role="status"><b>Perfekt!</b> Alle huller er rigtige · Every gap is right.</div>'}
+  ${ctaBtn(ui.n+1<N?'Næste tekst':'Afslut læsning',ui.n+1<N?`Next text · ${ui.n+2} of ${N}`:'Finish · +10 min','laesnext')}`;
+ }
+ return`${head(s,sub)}${dots(N,ui.n)}
+ <div class="panel" style="display:grid;gap:10px"><p class="kick">Udfyld hullerne · Fill in the gaps</p><h2 style="font-size:22px" lang="da">${esc(L.title)}</h2><p class="rtext" lang="da">${body}</p></div>
+ <div class="panel rbank"><p class="kick">Ordbank · Word bank: træk et ord ind i et hul · drag a word into a gap</p>
+  <div class="rchips">${L.bank.map((w,k)=>{const u=ui.fill.includes(k);return`<button class="rchip ${u?'used':''}" data-a="chip:${k}" data-chip="${k}" ${u?'disabled':''} lang="da">${esc(w)}</button>`}).join('')}</div>
+  <p class="en" style="font-size:12px;opacity:.75">Tap a filled gap to send its word back.</p></div>
+ ${ctaBtn('Tjek','Check'+(filled<n?` · ${filled} of ${n} filled`:' your answers'),'laescheck',filled<n)}`},
+
 // Speaking (step 7). Two modes:
 //  - Monolog: talk for 2 minutes on a topic; the phone writes what you say; the AI gives feedback.
 //  - Samtale: a role-play conversation (job interview, client meeting…); the AI answers out loud.
 tale(){
- const s=S[4];if(ui.mode==null)ui={mode:'mono',t:120,run:0,said:'',ti:(dayNumber()+5)%TOPICS.length};
+ const s=S.find(v=>v.id==='tale');if(ui.mode==null)ui={mode:'mono',t:120,run:0,said:'',ti:(dayNumber()+5)%TOPICS.length};
  const tabs=`<div class="row2"><button class="${ui.mode==='mono'?'know':'again'}" data-a="tmode:mono">🎤 Monolog</button><button class="${ui.mode==='chat'?'know':'again'}" data-a="tmode:chat">💬 Samtale</button></div>`;
  const mic=(id)=>`<button class="ghost" data-a="mic:${id}">${ui.rec?'⏹ Stop':'🎙️ Tal · Speak'}</button>`;
  const micHelp=`<p class="note">${ui.micmsg||'Tap 🎙️ and speak Danish. If it doesn\'t work, tap the text box and use the 🎤 key on your keyboard.'}</p>`;
@@ -359,7 +405,7 @@ tale(){
 
 // Writing: write about the topic of the day, then the AI corrects it (step 3)
 skriv(){
- const s=S[3];if(ui.ti==null)ui={ti:dayNumber()%TOPICS.length};
+ const s=S.find(v=>v.id==='skriv');if(ui.ti==null)ui={ti:dayNumber()%TOPICS.length};
  const t=TOPICS[ui.ti],txt=st.draft||'',n=txt.trim()?txt.trim().split(/\s+/).length:0,r=ui.res;
  if(r&&r.ok)return`${head(s,'Rettelse · Correction')}
  <div class="kpis"><div class="kpi c4"><b>${esc(r.level)}</b><span>dit niveau · your level</span></div><div class="kpi c1"><b>${r.mistakes.length}</b><span>rettelser · corrections</span></div></div>
@@ -434,9 +480,9 @@ function streak(){
 function finish(s,extra){
  if(!st.done[s.id]){st.hist[st.day]=(st.hist[st.day]||0)+s.m;st.tot[s.id]=(st.tot[s.id]||0)+s.m}   // count minutes once
  st.done[s.id]=true;save();const n=nextS();
- return`<div class="win"><span class="check">${svg('tick',56,3)}</span><h1>Godt klaret!</h1><p class="en" style="color:inherit;font-size:16px">${s.en} done · +${s.m} min${extra?' · '+extra:''}</p><p style="font:700 20px 'Space Grotesk',sans-serif">${45-mins()} min tilbage i dag</p></div>
+ return`<div class="win"><span class="check">${svg('tick',56,3)}</span><h1>Godt klaret!</h1><p class="en" style="color:inherit;font-size:16px">${s.en} done · +${s.m} min${extra?' · '+extra:''}</p><p style="font:700 20px 'Space Grotesk',sans-serif">${DAY-mins()} min tilbage i dag</p></div>
  ${n?ctaBtn(`Videre til ${n.da}`,`Next: ${n.en} · ${n.m} min`,'go:'+n.id):ctaBtn('Se dit fremskridt','See your progress','go:stats')}
- ${['ord','gram','lyt'].includes(s.id)?`<button class="ghost" data-a="more:${s.id}">${s.id==='ord'?'➕ 8 nye ord · 8 extra words':'➕ Én runde til · One more round'}</button>`:''}
+ ${['ord','gram','lyt','laes'].includes(s.id)?`<button class="ghost" data-a="more:${s.id}">${s.id==='ord'?'➕ 8 nye ord · 8 extra words':'➕ Én runde til · One more round'}</button>`:''}
  <button class="ghost" data-a="home">Til forsiden · Home</button>`}
 
 // ---------- 7. Showing a screen ----------
@@ -522,6 +568,51 @@ function wordSheet(){
   <button class="ghost" data-a="wdclose">Luk · Close</button></div>`;
 }
 
+// ---------- Reading: start a text, save the result, drag and drop ----------
+function startReading(L){
+ ui.R=L;ui.fill=L.gaps.map(()=>null);ui.sel=null;ui.checked=0;ui.n=ui.n||0;ui.tot=ui.tot||0;ui.max=ui.max||0;
+ if(cfg.url&&!ui.sample&&ui.n===0&&!ui.nextP)ui.nextP=callAI('reading');   // get the 2nd text ready in the background
+}
+// The sentence around gap i, with the word w in it (other gaps get their right answer)
+function readSentence(L,i,w){
+ const full=L.text.replace(/\[(\d+)\]/g,(m,x)=>+x-1===i?'⟦'+w+'⟧':(L.gaps[+x-1]||{}).answer||'…');
+ const sent=(full.match(/[^.!?]+[.!?]*/g)||[full]).find(p=>p.includes('⟦'))||full;
+ return sent.replace(/⟦|⟧/g,'').trim();
+}
+function checkReading(){
+ const L=ui.R;ui.checked=1;const mistakes=[];let score=0;
+ L.gaps.forEach((g,i)=>{const w=ui.fill[i]!=null?L.bank[ui.fill[i]]:'';if(w===g.answer)score++;
+  else mistakes.push({original:readSentence(L,i,w||'___'),correction:readSentence(L,i,g.answer),explanation:g.explanation_en,wordclass:g.wordclass})});
+ ui.tot+=score;ui.max+=L.gaps.length;
+ if(cfg.url&&!ui.sample)callAI('readingResult',{title:L.title,score,total:L.gaps.length,mistakes});
+}
+function placeWord(k,i){const L=ui.R;if(!L||ui.checked||i==null||!L.gaps[i])return;ui.fill[i]=k;ui.sel=null;render()}
+let drag=null,dragRAF=0;
+function dragTarget(x,y){const el=document.elementFromPoint(x,y-28);return el&&el.closest('[data-gap]')}
+function dragScroll(){   // scroll the page up while you hold a word near the top of the screen
+ if(!drag||!drag.el)return;
+ if(drag.y<90)scrollBy(0,-10);
+ dragRAF=requestAnimationFrame(dragScroll);
+}
+function endDrag(){if(!drag)return;if(drag.el)drag.el.remove();if(drag.src)drag.src.classList.remove('lift');document.querySelectorAll('.gap.over').forEach(g=>g.classList.remove('over'));cancelAnimationFrame(dragRAF);drag=null}
+app.addEventListener('pointerdown',e=>{const c=e.target.closest('.rchip');if(!c||c.disabled||!ui.R||ui.checked)return;drag={k:+c.dataset.chip,x:e.clientX,y:e.clientY,id:e.pointerId,src:c,el:null}});
+addEventListener('pointermove',e=>{
+ if(!drag||e.pointerId!==drag.id)return;
+ if(!drag.el){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<8)return;
+  drag.el=document.createElement('div');drag.el.className='dragchip';drag.el.textContent=drag.src.textContent;document.body.appendChild(drag.el);drag.src.classList.add('lift');dragScroll()}
+ e.preventDefault();drag.x=e.clientX;drag.y=e.clientY;
+ drag.el.style.transform=`translate(${e.clientX}px,${e.clientY}px) translate(-50%,-125%) rotate(-4deg)`;
+ const g=dragTarget(e.clientX,e.clientY);document.querySelectorAll('.gap.over').forEach(x=>x!==g&&x.classList.remove('over'));if(g)g.classList.add('over');
+},{passive:false});
+addEventListener('pointerup',e=>{
+ if(!drag||e.pointerId!==drag.id)return;
+ if(!drag.el){drag=null;return}   // no movement: it was a tap, the click handler does the rest
+ const g=dragTarget(e.clientX,e.clientY),k=drag.k;endDrag();noClickUntil=Date.now()+400;
+ if(g)placeWord(k,+g.dataset.gap);
+});
+addEventListener('pointercancel',endDrag);
+let noClickUntil=0;
+
 function render(){
  const r=location.hash.slice(1);const k=V_[r]?r:'home';
  const sess=!['home','words','stats'].includes(k);   // during an exercise, hide the tab bar
@@ -545,6 +636,15 @@ app.addEventListener('input',e=>{
 app.addEventListener('click',e=>{
  const b=e.target.closest('[data-a]');if(!b)return;const[a,x,y]=b.dataset.a.split(':');
  if(a==='home')return go('home');
+ if(Date.now()<noClickUntil)return;   // a drag just ended
+ if(a==='chip'){   // tapped a word in the bank: put it in the selected gap, or the first empty one
+  const k=+x;if(!ui.R||ui.checked||ui.fill.includes(k))return;
+  const i=ui.sel!=null&&ui.fill[ui.sel]==null?ui.sel:ui.fill.indexOf(null);if(i<0)return;return placeWord(k,i)}
+ if(a==='gap'){const i=+x;if(ui.fill[i]!=null)ui.fill[i]=null;else ui.sel=ui.sel===i?null:i;return render()}
+ if(a==='laescheck'){checkReading();render();window.scrollTo(0,0);return}
+ if(a==='laesnext'){if(ui.n+1<(cfg.url&&!ui.sample?2:1)){ui.n++;ui.R=null;ui.err=null;render();window.scrollTo(0,0);return}ui.fin=1;render();window.scrollTo(0,0);return}
+ if(a==='laesretry'){ui={};return render()}
+ if(a==='laessample'){ui={sample:1};return render()}
  if(a==='more'){stopAll();ui={more:x==='ord'?1:0};if(location.hash==='#'+x)render();else location.hash=x;window.scrollTo(0,0);return}   // keep practising after the 10 minutes
  if(a==='go')return go(x);
  if(a==='flip'){ui.f=!ui.f;b.classList.toggle('flip',!!ui.f);return}

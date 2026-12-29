@@ -63,6 +63,8 @@ function handleRequest(request) {
   if (request.action === 'lookup') return lookupWord(request.word, request.sentence);
   if (request.action === 'addWord') return addOneWord(request);
   if (request.action === 'voice') return makeVoice(request.text, request.voice);
+  if (request.action === 'reading') return makeReading();
+  if (request.action === 'readingResult') return saveReadingResult(request);
   if (request.action === 'grammarResult') return saveGrammarResult(request.topic, request.score, request.total);
   return { ok: false, message: 'Unknown action: ' + request.action };
 }
@@ -405,6 +407,94 @@ function makeListening() {
   lesson.ok = true;
   lesson.model = answer.model;
   return lesson;
+}
+
+// ---------------------------------------------------------------------------
+// 2e-bis. Læsning (Reading): a text with 10-15 gaps, like the official Danish tests.
+// The AI writes the text with numbered gaps [1], [2]… and a word bank (right words + wrong forms).
+// ---------------------------------------------------------------------------
+const READING_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    title: { type: 'STRING' },
+    kind: { type: 'STRING', enum: ['business', 'daily'] },
+    text: { type: 'STRING', description: '150-220 words of Danish (C1). Each gap is written as [1], [2], [3]… in order, with spaces around it.' },
+    gaps: {
+      type: 'ARRAY', description: 'One entry per gap, in the same order as in the text.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          answer: { type: 'STRING', description: 'The one correct word (or two words) exactly as it must stand in the text.' },
+          wordclass: { type: 'STRING', enum: ['verbum', 'adjektiv', 'substantiv', 'adverbium', 'præposition', 'pronomen', 'konjunktion'] },
+          explanation_en: { type: 'STRING', description: 'One short English sentence: the rule that decides the form (e.g. strong verb, -t for et-words).' },
+        },
+        required: ['answer', 'wordclass', 'explanation_en'],
+      },
+    },
+    distractors: { type: 'ARRAY', items: { type: 'STRING' }, description: '4 wrong words for the word bank: wrong forms of the right words (e.g. stiget for steget, positivt for positiv), which fit no gap.' },
+  },
+  required: ['title', 'kind', 'text', 'gaps', 'distractors'],
+};
+
+function makeReading() {
+  const kind = Math.random() < 0.5 ? 'business' : 'daily';
+  const instructions = [
+    'Du laver læseopgaver på dansk C1-niveau som i de officielle danskprøver (Prøve i Dansk 3 / Studieprøven): en tekst med huller, hvor man skal indsætte det rigtige ord i den rigtige form.',
+    'Eleven er en voksen fransktalende kvinde, der søger job i marketing, CRM og projektledelse.',
+    'Lav mellem 10 og 15 huller (helst 12). Hvert hul tester en form: verbets tid eller participium (fx steget, besluttede), adjektivets bøjning (-t / -e), bestemt/ubestemt form, komparativ, pronomen (sin/hans), præposition eller konjunktion.',
+    'Kun ét ord i ordbanken må passe i hvert hul. Svarene skal stå præcis som i teksten (stort bogstav hvis hullet starter en sætning).',
+    'Skriv hullerne som [1], [2], [3] … i rækkefølge. Skriv naturligt, sammenhængende dansk.',
+  ].join(' ');
+  const question = kind === 'business'
+    ? 'Skriv en tekst om arbejdslivet: fx en marketingkampagne, et CRM-projekt, et møde, en kundesag, et jobskifte eller en jobsamtale.'
+    : 'Skriv en tekst om hverdagen og samfundet i Danmark: fx bolig, transport, sundhed, kultur, fritid eller klima.';
+  const answer = askGemini(instructions, question, READING_SCHEMA, 'gemini-4-hydrogen');
+  if (!answer.ok) return answer;
+  let lesson;
+  try { lesson = JSON.parse(answer.text); } catch (error) { return { ok: false, message: 'The AI answer was not readable. Please try again.' }; }
+  const fixed = cleanReading_(lesson);
+  if (!fixed) return { ok: false, message: 'The AI made no usable text. Please try again.' };
+  logRequest('reading', answer.model + ' · ' + fixed.title + ' · ' + fixed.gaps.length + ' gaps');
+  fixed.ok = true;
+  fixed.model = answer.model;
+  return fixed;
+}
+
+/** Checks the AI text: numbers the gaps 1..n in order, keeps only gaps that have an answer, builds the word bank. */
+function cleanReading_(lesson) {
+  const gaps = Array.isArray(lesson.gaps) ? lesson.gaps : [];
+  let text = String(lesson.text || '');
+  const used = [];
+  text = text.replace(/\[(\d+)\]/g, (m, num) => {
+    const g = gaps[Number(num) - 1];
+    if (!g || !String(g.answer || '').trim() || used.indexOf(g) >= 0) return '…';
+    used.push(g);
+    return '[' + used.length + ']';
+  });
+  if (used.length < 6) return null;
+  const answers = used.map(g => String(g.answer).trim());
+  const distractors = (lesson.distractors || []).map(d => String(d).trim())
+    .filter((d, i, all) => d && answers.indexOf(d) < 0 && all.indexOf(d) === i).slice(0, 5);
+  const bank = answers.concat(distractors);
+  for (let i = bank.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = bank[i]; bank[i] = bank[j]; bank[j] = t; }
+  return {
+    title: String(lesson.title || 'Læsning'), kind: lesson.kind === 'business' ? 'business' : 'daily', text: text,
+    gaps: used.map(g => ({ answer: String(g.answer).trim(), wordclass: String(g.wordclass || ''), explanation_en: String(g.explanation_en || '') })),
+    bank: bank,
+  };
+}
+
+/** Saves the score (tab "Reading") and each wrong gap as a mistake, so the next Grammatik lessons train it. */
+function saveReadingResult(request) {
+  getOrCreateSheet('Reading', ['Date', 'Title', 'Score', 'Total'])
+    .appendRow([new Date(), String(request.title || ''), Number(request.score) || 0, Number(request.total) || 0]);
+  const mistakes = (Array.isArray(request.mistakes) ? request.mistakes : []).slice(0, 15);
+  if (mistakes.length) {
+    const sheet = getOrCreateSheet('Mistakes', ['Date', 'Type', 'Original', 'Correction', 'Explanation', 'Rule (da)']);
+    mistakes.forEach(m => sheet.appendRow([new Date(), 'grammar', String(m.original || '').slice(0, 500), String(m.correction || '').slice(0, 500),
+      String(m.explanation || '').slice(0, 500), 'Læsning · ' + String(m.wordclass || '')]));
+  }
+  return { ok: true, saved: mistakes.length };
 }
 
 // ---------------------------------------------------------------------------
